@@ -21,7 +21,7 @@ export function mountRoster(root,{scope,onChange,current=()=>true}) {
     root.querySelector('[data-teacher]').value=teacherId;
     root.querySelector('[data-teacher]').onchange=e=>{teacherId=e.target.value;try{localStorage.setItem(storageKey,teacherId);}catch{}paint();};
     root.querySelector('[data-manage]').onclick=()=>manage();
-    root.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{view=b.dataset.view;paint(false);});
+    root.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{view=b.dataset.view;paint();});
     root.querySelectorAll('[data-members]').forEach(b=>b.onclick=()=>members(b.dataset.members).catch(e=>flash(e.message)));
     root.querySelectorAll('[data-assign]').forEach(b=>b.onclick=()=>assign(b.dataset.assign).catch(e=>flash(e.message)));
     root.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>edit(all.find(a=>a.id===b.dataset.edit)));

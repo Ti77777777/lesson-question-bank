@@ -35,13 +35,16 @@ export default async function mount(root,ctx){
     const ids=$('#ai-qids').value.split(/[\s,，;；]+/).filter(Boolean),fids=[];
     if(!files.length&&!ids.length)throw Error('请先选择文件或填写题目编号。');
     for(const f of files){if(f.size>50*1024*1024)throw Error(`${f.name}超过50MB。`);const r=await fetch('/api/ai/files',{method:'POST',headers:{'Content-Type':f.type||'application/octet-stream','X-Filename':encodeURIComponent(f.name)},body:f});const d=await r.json();if(!r.ok)throw Error(d.error?.message||'上传失败');fids.push(d.file.id);}
-    const pages=$('#ai-pages').value.trim()?$('#ai-pages').value.split(/[,，\s]+/).map(Number):[];
+    const pages=$('#ai-pages').value.trim()?$('#ai-pages').value.split(/[,，\s]+/).filter(Boolean).map(Number):[];
     const d=await api('/api/ai/jobs',{method:'POST',body:{file_ids:fids,question_ids:ids,pages,audience:$('#ai-audience').value,budget_cny:Number($('#ai-budget').value),auto_accept:$('#ai-auto').checked}});
+    files=[];$('#ai-upload').value='';$('#ai-files').textContent='';
     selected=d.job_ids[0];selectedQ='';$('#ai-new-task').open=false;setBusy(false,'任务已加入后台队列');await refresh(true);
   }catch(e){setBusy(false,e.message);}};
 
+  let refreshRevision = 0;
   async function refresh(force=false){
-    const list=await api('/api/ai/jobs');if(disposed||!ctx.current())return;
+    const ticket = ++refreshRevision;
+    const list=await api('/api/ai/jobs');if(disposed||!ctx.current()||ticket!==refreshRevision)return;
     const oldHistoryOpen=$('#ai-jobs details')?.open||false;
     const renderJobs=rows=>rows.map(j=>`<button type="button" class="ai-job ${j.id===selected?'selected':''}" data-job="${esc(j.id)}"><strong>${esc(j.title)}</strong><span>${STATES[j.state]||esc(j.state)}，${Object.values(j.counts).reduce((a,b)=>a+b,0)}题</span><small>${esc(j.created_at.slice(0,16).replace('T',' '))}，估算 ¥${j.usage.estimated_cny.toFixed(3)}</small></button>`).join('');
     const current=list.items.filter(j=>j.id===selected||Number(j.counts?.ready)>0||!['completed','cancelled'].includes(j.state));
@@ -50,7 +53,8 @@ export default async function mount(root,ctx){
     $('#ai-jobs').querySelectorAll('[data-job]').forEach(b=>b.onclick=()=>{selected=b.dataset.job;selectedQ='';$('#ai-new-task').open=false;refresh(true).catch(e=>flash(e.message));});
     root.querySelector('.ai-workspace').classList.toggle('is-empty', !list.items.length && !selected);
     if(!selected)return;
-    const data=await api(`/api/ai/jobs/${selected}`);if(disposed||!ctx.current())return;
+    const jobId = selected;
+    const data=await api(`/api/ai/jobs/${jobId}`);if(disposed||!ctx.current()||ticket!==refreshRevision||jobId!==selected)return;
     // Keep text selections and open editor stable while an unrelated question finishes.
       const stamp=json([data.job.state,data.job.stage,data.job.progress,data.job.counts,data.job.error,data.questions.map(q=>[q.id,q.state,q.current_revision])]);
     if(force||detail?.stamp!==stamp){detail={...data,stamp};renderDetail();}
@@ -60,8 +64,9 @@ export default async function mount(root,ctx){
     const sourceOptions=(values,current)=>Object.entries(values).map(([id,name])=>`<option value="${esc(id)}" ${id===current?'selected':''}>${esc(name)}</option>`).join('');
     if(!qs.some(q=>q.id===selectedQ))selectedQ=qs[0]?.id||'';
     const active=['running','queued'].includes(j.state);
+    const finished=['completed','cancelled'].includes(j.state);
     const readyCount=qs.filter(q=>q.state==='ready'&&q.candidate).length;
-    $('#ai-detail').innerHTML=`<div class="card ai-job-summary"><div class="ai-title-row"><div><h2>${esc(j.title)}</h2><span class="ai-state">${STATES[j.state]||esc(j.state)}</span> <span class="muted">${esc({prepare:'准备页面',recognize:'识别题目',refine:'核对单题',solve:'独立解答',review:'复核与分类',done:'结果已保存'}[j.stage]||j.stage)} ${j.progress.page?`第${j.progress.page}/${j.progress.pages}页`:''}${j.progress.qno?`，第${esc(j.progress.qno)}题`:''}</span></div><div class="ai-actions">${active?'<button class="btn" data-control="pause">暂停</button>':'<button class="btn" data-control="retry">继续 / 重试失败题</button>'}${readyCount?`<button class="btn" data-accept-all>批量采纳 ${readyCount} 题</button>`:''}${f?`<a class="btn" target="_blank" rel="noopener" href="${pdfUrl(f.rel_path,1)}">查看原卷</a>`:''}</div></div>
+    $('#ai-detail').innerHTML=`<div class="card ai-job-summary"><div class="ai-title-row"><div><h2>${esc(j.title)}</h2><span class="ai-state">${STATES[j.state]||esc(j.state)}</span> <span class="muted">${esc({prepare:'准备页面',recognize:'识别题目',refine:'核对单题',solve:'独立解答',review:'复核与分类',done:'结果已保存'}[j.stage]||j.stage)} ${j.progress.page?`第${j.progress.page}/${j.progress.pages}页`:''}${j.progress.qno?`，第${esc(j.progress.qno)}题`:''}</span></div><div class="ai-actions">${active?'<button class="btn" data-control="pause">暂停</button>':finished?'':'<button class="btn" data-control="retry">继续 / 重试失败题</button>'}${readyCount?`<button class="btn" data-accept-all>批量采纳 ${readyCount} 题</button>`:''}${f?`<a class="btn" target="_blank" rel="noopener" href="${pdfUrl(f.rel_path,1)}">查看原卷</a>`:''}</div></div>
       <p class="muted">${Object.entries(j.counts).map(([k,n])=>`${STATES[k]||k} ${n}题`).join('，')||'正在准备题目'}，估算 ¥${j.usage.estimated_cny.toFixed(3)} / 本批上限 ¥${j.budget.budget_cny}</p>${j.error?.message?`<p class="ai-error">${esc(j.error.message)}</p>`:''}<details class="compact-fold"><summary>处理详情</summary><p>请求 ${j.usage.requests} 次${f ? `，原文件：${esc(f.filename)}` : ''}</p><a class="btn" href="/api/ai/jobs/${j.id}/bundle" download="${j.id}.zip">导出结果与TeX</a><div class="compact-fold-body"><p class="muted">暂停在当前请求返回后生效；重试保留已完成步骤。含参考答案的试卷先分离题面再独立解答。AI 自复核通过的题按任务设置入库，需重点复核的题留待教师确认。</p></div></details></div>
       ${paper?.id?`<details class="card"><summary>试卷来源：${esc(paper.name)}${paper.classification?.grade?`，${esc(SOURCE_GRADES[paper.classification.grade]||'')}`:''}${paper.classification?.category?`，${esc(EXAM_TYPES[paper.classification.category]||'')}`:''}</summary><div class="ai-form-row ai-source-fields"><label class="ai-source-title">来源名称<input id="ai-source-name" value="${esc(paper.name)}" maxlength="200"></label><label>考试类别<select id="ai-source-type"><option value="">按卷名识别${paper.classification?.category?`（${esc(EXAM_TYPES[paper.classification.category]||'未标注')}）`:''}</option>${sourceOptions(EXAM_TYPES,paper.exam_type)}</select></label><label>年级<select id="ai-source-grade"><option value="">按卷名识别${paper.classification?.grade?`（${esc(SOURCE_GRADES[paper.classification.grade])}）`:''}</option>${sourceOptions(SOURCE_GRADES,paper.grade)}</select></label><button class="btn" id="ai-save-source">保存来源信息</button></div><p><a href="#/search?source_id=${esc(paper.id)}">查看本卷已入库题目</a></p></details>`:''}
       <div class="ai-results"><div class="card ai-question-list">${qs.map(q=>`<button class="ai-q ${selectedQ===q.id?'selected':''}" data-q="${q.id}"><strong>第${esc(q.original_qno)}题（${TYPE[q.qtype]||q.qtype}）</strong><span>${STATES[q.state]||q.state}</span><small>${QUALITY[q.quality_state]||''}</small></button>`).join('')||'<p class="muted">识题完成后在此显示题目</p>'}</div><div id="ai-question"></div></div>`;

@@ -24,7 +24,7 @@ export async function mountLayoutTemplates(root, {read, apply, current = () => t
     $('[data-create]').onclick = async()=>{
       const name=await textDialog({title:'保存讲义样式',label:'样式名称',placeholder:'例如：高三专题练习',confirmText:'保存样式'});
       if (!name||!current()) return;
-      const options={...read().options};delete options.title;delete options.subtitle;
+      const {title, subtitle, versions, ...options} = read().options;
       try { await api('/api/layout-templates',{method:'POST',body:{name,options,space_mm:Number($('[data-template-space]').value)}}); await load();flash('样式已保存到当前题库。','ok'); }catch(e){flash(e.message);}
     };
     $('[data-delete]').onclick = async()=>{

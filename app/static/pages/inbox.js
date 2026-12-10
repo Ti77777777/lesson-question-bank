@@ -158,15 +158,18 @@ export default async function mount(root, ctx) {
     upgradeMath(listEl);
   }
 
+  let listRevision = 0;
   async function loadList() {
+    const ticket = ++listRevision;
     listEl.innerHTML = loading();
     try {
       const data = await api('/api/inbox', { query: { status: status || undefined, limit: 200 } });
+      if (!ctx.current() || ticket !== listRevision) return;
       items = Array.isArray(data.items) ? data.items : [];
       setTotal(Number(data.total ?? items.length));
       renderItems();
     } catch (err) {
-      if (!ctx.current()) return;
+      if (!ctx.current() || ticket !== listRevision) return;
       listEl.replaceChildren(errorCard(err.message, loadList));
     }
   }

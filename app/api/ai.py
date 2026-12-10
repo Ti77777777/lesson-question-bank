@@ -59,8 +59,9 @@ def upload(req):
     raw=req._raw
     if not raw or len(raw)>50*1024*1024:raise ApiError(413,'upload_size','文件须在50MB以内')
     filename=Path(urllib.parse.unquote(req.headers.get('X-Filename','upload.pdf')).replace('\\','/')).name
-    filename=re.sub(r'[<>:"/\\|?*\x00-\x1f]','_',filename)[:160]
+    filename=re.sub(r'[<>:"/\\|?*\x00-\x1f]','_',filename)
     suffix=Path(filename).suffix.lower()
+    filename=Path(filename).stem[:160-len(suffix)]+suffix
     valid=(suffix=='.pdf' and raw.startswith(b'%PDF-')) or (suffix=='.png' and raw.startswith(b'\x89PNG\r\n\x1a\n')) or (suffix in ('.jpg','.jpeg') and raw.startswith(b'\xff\xd8\xff')) or (suffix=='.webp' and raw[:4]==b'RIFF' and raw[8:12]==b'WEBP')
     if not valid:raise ApiError(400,'file_type','仅支持PDF、PNG、JPEG、WebP，且文件内容须与扩展名一致')
     sha=hashlib.sha256(raw).hexdigest()
@@ -81,7 +82,8 @@ def _existing_source(vid):
     v=require('question_version',vid)
     paths=[]
     stem='\n'.join([v['stem']]+[x.get('text','') for x in v.get('options') or []]+[x.get('text','') for x in v.get('subquestions') or []])
-    for rel in re.findall(r'\\qbankimage\{([^}]+)\}',stem):
+    for match in contracts.IMAGE_COMMAND.finditer(stem):
+        rel = match[2]
         p=(db.ROOT/rel).resolve()
         if not p.is_relative_to((db.ROOT/'assets').resolve()) or not p.is_file():raise ApiError(400,'figure_missing','题图不存在或路径无效')
         paths.append(rel)
@@ -170,6 +172,8 @@ def control(req):
     target={'pause':'paused','resume':'queued','retry':'queued','cancel':'cancelled'}[action]
     with db.transaction() as conn:
         j=dict(conn.execute('SELECT * FROM ai_job WHERE id=?',(j['id'],)).fetchone())
+        if j['state'] in ('completed','cancelled'):
+            raise ApiError(409,'finished','已完成或取消的任务不能变更状态；可在题目上单独重试')
         if action in ('resume','retry') and j['state'] in ('running','queued'):
             raise ApiError(409,'running','任务已排队或正在运行，请等待当前步骤完成')
         if action in ('resume','retry') and conn.execute("SELECT 1 FROM ai_step_run WHERE job_id=? AND state='running'",(j['id'],)).fetchone():raise ApiError(409,'request_running','当前AI请求还未返回，请稍后继续；暂停会在请求返回后生效')
@@ -253,7 +257,10 @@ def edit_regions(req):
         if not isinstance(edited,dict):raise ApiError(400,'source','题面信息格式无效')
         try:contracts.question(edited)
         except provider.ProviderError as exc:error(exc)
-        for key in ('stem','options','subquestions','total_points'):source[key]=edited.get(key)
+        for key in ('stem', 'qtype', 'total_points'):
+            source[key] = edited.get(key)
+        for key in ('options', 'subquestions'):
+            source[key] = edited.get(key, [])
     reextract=req.body('reextract',True)
     if type(reextract) is not bool:raise ApiError(400,'reextract','重新识别选项无效')
     source['refined']=not reextract
@@ -273,7 +280,7 @@ def edit_regions(req):
             if latest['current_revision']!=row['current_revision']:raise ApiError(409,'changed','题目已变化，请重新打开对照窗口')
             for r,image in zip(checked,images):
                 conn.execute('INSERT INTO ai_evidence_region VALUES(?,?,?,?,?,?,?,?)',(db.next_id(conn,'AIE'),row['id'],image['region_key'],r['page'],db.dumps(r['bbox']),'statement',1,image['path']))
-            conn.execute("UPDATE ai_question SET source_json=?,state='recognized',solve_json=NULL,review_json=NULL,error_json=NULL,quality_state='pending',current_revision=current_revision+1,request_generation=request_generation+1 WHERE id=?",(db.dumps(source),row['id']))
+            conn.execute("UPDATE ai_question SET source_json=?,qtype=?,state='recognized',solve_json=NULL,review_json=NULL,error_json=NULL,quality_state='pending',current_revision=current_revision+1,request_generation=request_generation+1 WHERE id=?",(db.dumps(source),source['qtype'],row['id']))
             db.audit('ai_manual_regions','ai_question',row['id'],{'revision':row['current_revision']+1,'regions':checked,'previous_source':previous,'confirmed_answer_free':True})
         committed=True
     except (ValueError,OSError) as exc:error(exc)
@@ -414,7 +421,7 @@ def bundle(req):
             q=c['question'];lines+=['\n% '+label(paper.get('name') or j['title'],q['qno']),q['stem']]
             for o in q.get('options') or []:lines.append(o['key']+'. '+o['text'])
             for s in q.get('subquestions') or []:lines.append('('+s['key']+') '+s['text'])
-            lines+=['\n% AI答案',c['solve']['answer'],'\n% AI解析']
+            lines+=['\n% AI答案',c['solve'].get('answer',''),'\n% AI解析']
             for s in c['solve'].get('solutions',[]):lines.append(s['steps'])
             paths.update(c['source'].get('figure_paths',[]))
         z.writestr('questions.tex','\n'.join(lines))

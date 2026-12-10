@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import math
 import re
 from datetime import datetime, timedelta
 
@@ -68,9 +69,9 @@ BUILD_DEFAULTS = {
 
 def _enum(value, allowed, field: str):
     """校验枚举取值，报错用中文并列出可选值。"""
-    if value is None:
-        return None
-    if value not in allowed:
+    if isinstance(value, str):
+        value = value.strip()
+    if not isinstance(value, str) or value not in allowed:
         raise ApiError(400, "bad_field",
                        f"{field} 取值不合法：{value}。只能是：{'、'.join(allowed)}")
     return value
@@ -81,15 +82,16 @@ def _number(value, field: str):
     if value is None or value == "":
         return None
     try:
-        return float(value)
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError()
+        return number
     except (TypeError, ValueError):
         raise ApiError(400, "bad_field", f"{field} 必须是数字，收到：{value}")
 
 
 def _flag(value, field: str):
-    """0/1 开关字段，允许 null。"""
-    if value is None:
-        return None
+    """0/1 开关字段。"""
     if isinstance(value, bool):
         return 1 if value else 0
     try:
@@ -138,7 +140,9 @@ def _fmt_min(value) -> str:
 
 def _cutoff(days):
     """days<=0 视为不限时间；返回 ISO 日期字符串或 None。"""
-    if not days or days <= 0:
+    if days is not None and not 0 <= days <= 36500:
+        raise ApiError(400, "bad_query", "days 应为 0 至 36500")
+    if not days:
         return None
     return (datetime.now(db.TZ).date() - timedelta(days=days)).isoformat()
 
@@ -193,20 +197,8 @@ def _default_review_status() -> dict:
 
 def _review_status_map(version_ids: list[str]) -> dict[str, dict]:
     """按「对象 + 项目」取最新一条审校结论，无记录视为 pending。"""
-    status = {vid: _default_review_status() for vid in version_ids}
-    if not version_ids:
-        return status
-    holder = ",".join("?" * len(version_ids))
-    rows = db.all_(
-        "SELECT target_id, item, result FROM review "
-        f"WHERE target_type = 'question_version' AND target_id IN ({holder}) "
-        "ORDER BY created_at, id",
-        version_ids,
-    )
-    for row in rows:
-        if row["item"] in REVIEW_ITEMS and row["target_id"] in status:
-            status[row["target_id"]][row["item"]] = row["result"]
-    return status
+    from app.api.content import _review_status_bulk
+    return _review_status_bulk(version_ids)
 
 
 def _solution_map(version_ids: list[str]) -> dict[str, dict]:
@@ -279,7 +271,7 @@ def _judge_usable(version: dict, status: dict,
 def _summarize_state(usable: bool, status: dict) -> str:
     if usable:
         return "pass"
-    if any(status.get(item) == "fail" for item in ("stem", "answer", "solution")):
+    if any(status.get(item) == "fail" for item in ("stem", "answer", "solution", "figure")):
         return "fail"
     return "pending"
 
@@ -455,7 +447,9 @@ def _coverage_requirements(raw) -> list[tuple[str | None, str]]:
         for dimension, values in data.items():
             if isinstance(values, str):
                 values = [values]
-            for value in values or []:
+            if not isinstance(values, list):
+                continue
+            for value in values:
                 if isinstance(value, dict):
                     key = value.get("tag_id") or value.get("id") or value.get("name")
                     if key:
@@ -680,7 +674,21 @@ def _collection_payload(body: dict, partial: bool) -> dict:
     if "status" in body:
         data["status"] = _enum(body["status"], COL_STATUS, "status")
     if "coverage" in body:
-        data["coverage"] = db.dumps(body["coverage"])
+        coverage = body["coverage"]
+        if isinstance(coverage, dict):
+            groups = coverage.values()
+        elif isinstance(coverage, list):
+            groups = [coverage]
+        elif coverage is None:
+            groups = []
+        else:
+            raise ApiError(400, "bad_field", "coverage 必须是对象或数组")
+        for group in groups:
+            if isinstance(group, str):
+                continue
+            if not isinstance(group, list) or any(not isinstance(item, (str, dict)) for item in group):
+                raise ApiError(400, "bad_field", "coverage 中的标签格式无效")
+        data["coverage"] = db.dumps(coverage)
     return data
 
 
@@ -905,7 +913,7 @@ def section_delete(req):
 
 def _subquestions(version: dict) -> list[dict]:
     data = _loads(version.get("subquestions"), [])
-    return data if isinstance(data, list) else []
+    return [sub for sub in data if isinstance(sub, dict)] if isinstance(data, list) else []
 
 
 def _validate_subq_keys(version: dict, keys) -> list[str] | None:
@@ -1092,78 +1100,77 @@ def item_batch_create(req):
     from app import commands
 
     cid = req.params["cid"]
-    _collection(cid)
     body = req.json or {}
     entries = body.get("items")
     if not isinstance(entries, list) or not 1 <= len(entries) <= 100:
         raise ApiError(400, "bad_field", "items 必须是 1 至 100 条")
     section_id = _text(body.get("section_id")) or None
-    if section_id:
-        _section_in_collection(section_id, cid)
-
-    existing = {row["question_id"] for row in db.all_(
-        "SELECT question_id FROM collection_item WHERE collection_id = ?", (cid,))}
-
-    prepared: list[dict] = []
-    results: list[dict] = []
-    seen: set[str] = set()
-
-    for index, raw in enumerate(entries):
-        entry = {"index": index, "question_id": None, "ok": False}
-        try:
-            if not isinstance(raw, dict):
-                raise ApiError(400, "bad_field", "每条应为对象")
-            qid = _text(raw.get("question_id")).strip()
-            if not qid:
-                raise ApiError(400, "missing_field", "缺少 question_id")
-            entry["question_id"] = qid
-            question = db.one("SELECT * FROM question WHERE id = ?", (qid,))
-            if question is None:
-                raise ApiError(404, "not_found", "题目 %s 不存在" % qid)
-            if question["merged_into"]:
-                raise ApiError(409, "merged", "题目已合并到 %s" % question["merged_into"])
-
-            version_id = raw.get("question_version_id") or raw.get("version_id")
-            if version_id:
-                version = db.one("SELECT * FROM question_version WHERE id = ?", (version_id,))
-                if version is None:
-                    raise ApiError(404, "not_found", "版本 %s 不存在" % version_id)
-                if version["question_id"] != qid:
-                    raise ApiError(400, "version_mismatch", "版本 %s 不属于该题" % version_id)
-            else:
-                version_id = question["current_version_id"]
-                if not version_id:
-                    latest = db.one("SELECT id FROM question_version WHERE question_id = ? "
-                                    "ORDER BY version_no DESC LIMIT 1", (qid,))
-                    version_id = latest["id"] if latest else None
-                    if not version_id:
-                        raise ApiError(409, "no_version", "题目还没有任何版本")
-                version = db.one("SELECT * FROM question_version WHERE id = ?", (version_id,))
-            entry["question_version_id"] = version_id
-
-            allow_duplicate = bool(raw.get("allow_duplicate"))
-            if qid in existing and not allow_duplicate:
-                raise ApiError(409, "duplicate", "题单里已有这道题")
-            if qid in seen and not allow_duplicate:
-                raise ApiError(409, "duplicate_in_batch", "本批里重复选了同一道题")
-
-            settings = _item_settings(
-                {key: value for key, value in raw.items() if key in ITEM_FIELDS},
-                None, version)
-            settings.setdefault("role", "example")
-            settings.setdefault("hint_level", "none")
-            settings.setdefault("required", 1)
-            settings.setdefault("page_break_before", 0)
-
-            seen.add(qid)
-            prepared.append({"entry": entry, "settings": settings,
-                             "question_id": qid, "version_id": version_id})
-            entry["ok"] = True
-        except ApiError as exc:
-            entry.update({"code": exc.code, "message": exc.message})
-        results.append(entry)
-
     def apply(conn, _before):
+        if section_id:
+            _section_in_collection(section_id, cid)
+
+        existing = {row["question_id"] for row in db.all_(
+            "SELECT question_id FROM collection_item WHERE collection_id = ?", (cid,))}
+
+        prepared: list[dict] = []
+        results: list[dict] = []
+        seen: set[str] = set()
+
+        for index, raw in enumerate(entries):
+            entry = {"index": index, "question_id": None, "ok": False}
+            try:
+                if not isinstance(raw, dict):
+                    raise ApiError(400, "bad_field", "每条应为对象")
+                qid = _text(raw.get("question_id")).strip()
+                if not qid:
+                    raise ApiError(400, "missing_field", "缺少 question_id")
+                entry["question_id"] = qid
+                question = db.one("SELECT * FROM question WHERE id = ?", (qid,))
+                if question is None:
+                    raise ApiError(404, "not_found", "题目 %s 不存在" % qid)
+                if question["merged_into"]:
+                    raise ApiError(409, "merged", "题目已合并到 %s" % question["merged_into"])
+
+                version_id = raw.get("question_version_id") or raw.get("version_id")
+                if version_id:
+                    version = db.one("SELECT * FROM question_version WHERE id = ?", (version_id,))
+                    if version is None:
+                        raise ApiError(404, "not_found", "版本 %s 不存在" % version_id)
+                    if version["question_id"] != qid:
+                        raise ApiError(400, "version_mismatch", "版本 %s 不属于该题" % version_id)
+                else:
+                    version_id = question["current_version_id"]
+                    if not version_id:
+                        latest = db.one("SELECT id FROM question_version WHERE question_id = ? "
+                                        "ORDER BY version_no DESC LIMIT 1", (qid,))
+                        version_id = latest["id"] if latest else None
+                        if not version_id:
+                            raise ApiError(409, "no_version", "题目还没有任何版本")
+                    version = db.one("SELECT * FROM question_version WHERE id = ?", (version_id,))
+                entry["question_version_id"] = version_id
+
+                allow_duplicate = bool(raw.get("allow_duplicate"))
+                if qid in existing and not allow_duplicate:
+                    raise ApiError(409, "duplicate", "题单里已有这道题")
+                if qid in seen and not allow_duplicate:
+                    raise ApiError(409, "duplicate_in_batch", "本批里重复选了同一道题")
+
+                settings = _item_settings(
+                    {key: value for key, value in raw.items() if key in ITEM_FIELDS},
+                    None, version)
+                settings.setdefault("role", "example")
+                settings.setdefault("hint_level", "none")
+                settings.setdefault("required", 1)
+                settings.setdefault("page_break_before", 0)
+
+                seen.add(qid)
+                prepared.append({"entry": entry, "settings": settings,
+                                 "question_id": qid, "version_id": version_id})
+                entry["ok"] = True
+            except ApiError as exc:
+                entry.update({"code": exc.code, "message": exc.message})
+            results.append(entry)
+
         next_no = conn.execute(
             "SELECT COALESCE(MAX(order_no), -1) + 1 AS n FROM collection_item "
             "WHERE collection_id = ?", (cid,)).fetchone()["n"]
@@ -1208,6 +1215,7 @@ def _batch_input(entries, section_id):
                 "question_id": str(raw.get("question_id") or ""),
                 "version": raw.get("question_version_id") or raw.get("version_id") or None,
                 "allow_duplicate": bool(raw.get("allow_duplicate")),
+                **{key: raw[key] for key in ITEM_FIELDS if key in raw},
             })
         else:
             normalized.append({"invalid": True, "value": repr(raw)[:40]})
@@ -1750,9 +1758,9 @@ def collection_build(req):
         release = result.get("release")
         if isinstance(release, dict):
             release_id = release.get("id")
-    db.audit("collection.build", "collection", cid,
-             {"release_id": release_id, "options": {k: v for k, v in options.items()}})
-    db.db().commit()
+    with db.transaction():
+        db.audit("collection.build", "collection", cid,
+                 {"release_id": release_id, "options": {k: v for k, v in options.items()}})
     return result
 
 
@@ -1837,8 +1845,8 @@ def release_rebuild(req):
     except Exception as exc:  # noqa: BLE001
         raise ApiError(500, "rebuild_failed",
                        f"重导失败（排版模块内部错误）：{type(exc).__name__}: {exc}")
-    db.audit("release.rebuild", "release", rid, {"collection_id": release["collection_id"]})
-    db.db().commit()
+    with db.transaction():
+        db.audit("release.rebuild", "release", rid, {"collection_id": release["collection_id"]})
     return result
 
 
@@ -2196,8 +2204,8 @@ def usage_summary(req):
     if audience is None:
         raise ApiError(404, "not_found", "没有这个教学对象：%s" % audience_id)
     days = req.arg("days", 30, int)
-    if days < 0:
-        raise ApiError(400, "bad_query", "days 不能为负")
+    if not 0 <= days <= 36500:
+        raise ApiError(400, "bad_query", "days 应为 0 至 36500")
     raw_ids = [x for x in (req.arg("question_ids") or "").split(",") if x.strip()]
     wanted = list(dict.fromkeys(raw_ids))[:200]
 
@@ -2251,6 +2259,10 @@ def usage_list(req):
 
 
 def _validate_usage_selection(release: dict, selection) -> None:
+    if release is None:
+        if selection is not None:
+            raise ApiError(400, 'bad_items', '没有关联讲义的记录不能指定讲义条目')
+        return
     if release.get('status') == 'failed':
         raise ApiError(409, 'failed_release', '编译失败的发布物不能登记为实际使用')
     if selection is None:

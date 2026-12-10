@@ -5,7 +5,7 @@ import { api } from './lib/api.js';
 import {
   esc, errorCard, emptyState, loading, $,
 } from './lib/dom.js';
-import { flash, clearFlash, consumePendingFlash, flashAfterNavigation, openModal, textDialog } from './lib/ui.js';
+import { flash, clearFlash, consumePendingFlash, flashAfterNavigation, openModal, closeModals, textDialog } from './lib/ui.js';
 import {
   readBasket, writeBasket, removeFromBasket, updateBasketBadge,
 } from './lib/basket.js';
@@ -75,11 +75,6 @@ function runCleanups() {
   cleanups = [];
 }
 
-function closeModals() {
-  document.querySelectorAll('#modal-root .modal-mask').forEach((node) => node.remove());
-  document.body.classList.remove('modal-open');
-}
-
 async function route() {
   const { path, query } = parseHash();
   const match = ROUTES.map((entry) => ({ entry, result: path.match(entry.pattern) }))
@@ -139,9 +134,9 @@ async function openBasketModal() {
     title: `选题篮（${ids.length}）`,
     width: 'modal-wide',
     body: ids.length ? loading('正在读取题目…') : emptyState('选题篮是空的', '到题库检索里把候选题目加进来，之后可一键建成新题单。'),
-    footer: `${ids.length ? '<button type="button" class="btn btn-quiet" data-clear>清空</button>' : ''}
+    footer: `${ids.length ? '<button type="button" class="btn btn-quiet" data-clear disabled>清空</button>' : ''}
       <button type="button" class="btn" data-close>关闭</button>
-      ${ids.length ? '<button type="button" class="btn btn-primary" data-build>一键建成新题单</button>' : ''}`,
+      ${ids.length ? '<button type="button" class="btn btn-primary" data-build disabled>一键建成新题单</button>' : ''}`,
   });
 
   let details = [];
@@ -155,6 +150,7 @@ async function openBasketModal() {
       if (buildBtn) buildBtn.disabled = true;
       return;
     }
+    for (const button of modal.foot.querySelectorAll('[data-clear],[data-build]')) button.disabled = false;
     modal.body.innerHTML = `<div class="basket-list">${currentIds.map((id, index) => {
       const detail = details.find((row) => row && row.id === id);
       const q = detail?.question || {};

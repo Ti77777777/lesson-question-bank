@@ -8,6 +8,8 @@ from app.latex import exbook
 def normalized_content(content):
     result=provider.normalise(content)
     for candidate in result:
+        if not isinstance(candidate.get('solve'), dict) or not isinstance(candidate.get('review'), dict):
+            raise provider.ProviderError('candidate_incomplete', '候选题尚未完成解答或复核，请补齐后导出')
         contracts.solved(candidate['solve'],candidate['question'])
         contracts.reviewed(candidate['review'])
     return result

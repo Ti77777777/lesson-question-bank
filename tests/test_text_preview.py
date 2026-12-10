@@ -2,7 +2,7 @@ import unittest
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from app.text_preview import preview,MATH
+from app.text_preview import preview
 
 class PreviewTest(unittest.TestCase):
     def test_formula_crossing_cutoff_is_preserved_whole(self):
@@ -21,6 +21,9 @@ class PreviewTest(unittest.TestCase):
                 self.assertIn(token,preview('设'+token+'，求解。',6))
         out=preview('$'+('x+'*300)+'1$ 后文',6)
         self.assertIn('【公式，点开查看】',out);self.assertNotIn('$',out)
+
+    def test_formula_after_line_break_is_not_cut(self):
+        self.assertIn(r'$x^2+2x+1=0$', preview(r'题面\\$x^2+2x+1=0$，求解。', 6))
 
     def test_plain_text_empty_and_escaped_dollar(self):
         self.assertEqual(preview(None),'')

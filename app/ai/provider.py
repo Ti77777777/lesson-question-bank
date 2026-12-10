@@ -182,8 +182,7 @@ def _normalise_tex_escapes(value, allowed, environments):
 
 def _normalise_display_dollars(value):
     """Remove redundant boundary dollars inside an explicit display wrapper."""
-    def display(match):
-        body=match.group(1)
+    def display(body):
         positions=[]
         i=0
         while i<len(body):
@@ -196,8 +195,15 @@ def _normalise_display_dollars(value):
         # validation, and retain escaped currency dollars verbatim.
         if positions and len(positions)<=2 and set(positions)<={left,right}:
             body=''.join(ch for i,ch in enumerate(body) if i not in positions)
-        return r'\['+body+r'\]'
-    return re.sub(r'(?<!\\)\\\[(.*?)(?<!\\)\\\]',display,value,flags=re.S)
+        return body
+    from app.math_notation import math_spans
+    parts, offset = [], 0
+    for start, _, body_start, body_end, _ in math_spans(value):
+        if value.startswith(r'\[', start):
+            parts.extend((value[offset:body_start], display(value[body_start:body_end])))
+            offset = body_end
+    parts.append(value[offset:])
+    return ''.join(parts)
 
 
 def normalise(value):
@@ -213,6 +219,15 @@ def normalise(value):
         from app.math_notation import normalise_math_notation
         return normalise_math_notation(normalise_math_punctuation(_normalise_display_dollars(value)))
     return value
+
+def invalidate_response(job_id, stage):
+    """Retain billing and diagnostics, excluding this response from cache reuse."""
+    with db.transaction() as conn:
+        conn.execute("""UPDATE ai_step_run SET state='failed', error_json=?
+            WHERE id=(SELECT id FROM ai_step_run WHERE job_id=? AND stage=? AND state='completed'
+                      ORDER BY completed_at DESC,id DESC LIMIT 1)""",
+            (db.dumps({'code':'invalid_contract','message':'识题结果未通过结构校验'}), job_id, stage))
+
 
 def call(job_id, question_id, stage, system, prompt, images=(), max_tokens=10000, thinking=True):
     cfg = settings.for_job(job_id)
@@ -231,7 +246,7 @@ def call(job_id, question_id, stage, system, prompt, images=(), max_tokens=10000
         if question['request_generation']:
             cache_input['retry']=[question_id,question['request_generation']]
     fingerprint=digest(cache_input)
-    previous=db.one("SELECT * FROM ai_step_run WHERE job_id=? AND idempotency_key LIKE ? AND state='completed' ORDER BY completed_at DESC LIMIT 1",(job_id,fingerprint+'%'))
+    previous=db.one("SELECT * FROM ai_step_run WHERE job_id=? AND stage=? AND idempotency_key LIKE ? AND state='completed' ORDER BY completed_at DESC,id DESC LIMIT 1",(job_id,stage,fingerprint+'%'))
     if previous:
         return normalise(json.loads(previous['artifact_json'])['result'])
     try:content=[{'type':'text','text':prompt}]+[image_content(p,raw) for p,raw in snapshots]
@@ -241,6 +256,8 @@ def call(job_id, question_id, stage, system, prompt, images=(), max_tokens=10000
     reservation=math.ceil(estimated_input*cfg['input_price']+max_tokens*cfg['output_price'])
     with db.transaction() as conn:
         job=conn.execute('SELECT * FROM ai_job WHERE id=?',(job_id,)).fetchone()
+        if not job or job['state'] != 'running':
+            raise InterruptedError()
         batch=conn.execute('SELECT * FROM ai_batch WHERE id=?',(job['batch_id'],)).fetchone()
         used=conn.execute('SELECT COALESCE(SUM(COALESCE(actual_cost_micro,reserved_cost_micro)),0),count(*) FROM ai_step_run r JOIN ai_job j ON j.id=r.job_id WHERE j.batch_id=?',(job['batch_id'],)).fetchone()
         if used[0]+reservation>batch['max_cost_micro'] or used[1]>=batch['max_requests']:

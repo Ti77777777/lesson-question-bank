@@ -290,6 +290,7 @@ export default async function mount(root, ctx) {
     const el = $('#filter-error', root); el.hidden = !bad;
     el.textContent = bad ? '思维难度下限不能大于上限，请调整区间。' : '';
     if (bad) {
+      resultsEl.inert = false;
       totalEl.textContent = '请调整筛选条件'; noteEl.textContent = ''; pagerEl.innerHTML = '';
       resultsEl.innerHTML = emptyState('难度区间需要调整', '请将思维下限设为小于或等于上限。');
     }

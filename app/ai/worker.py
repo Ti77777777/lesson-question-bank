@@ -59,7 +59,9 @@ def merge_continuation(source,item):
     source['subquestions']=list(subquestions.values())
     for k in ('answer','analysis'):
         addition=item.get('reference',{}).get(k,'')
-        if addition:source['reference'][k]=(source['reference'].get(k,'')+'\n'+addition).strip()
+        if addition:
+            reference = source.setdefault('reference', {})
+            reference[k] = (reference.get(k, '') + '\n' + addition).strip()
     source.setdefault('uncertainties',[]).extend(item.get('uncertainties',[]))
 
 def _region(job,qid,page,r,role,key,reference_regions):
@@ -84,13 +86,18 @@ def recognize(job):
     for page in doc['pages']:
         if page['page'] not in selected:continue
         active(job['id']);progress(job['id'],'recognize',page=page['page'],pages=len(doc['pages']))
-        result=provider.call(job['id'],None,'recognize:'+str(page['page']),prompts.SYSTEM,
+        stage = 'recognize:' + str(page['page'])
+        result=provider.call(job['id'],None,stage,prompts.SYSTEM,
           prompts.RECOGNIZE+'\n当前页码：'+str(page['page'])+'\n文字层（可能有错，不替代图像）：\n'+page.get('text','')[:16000],
           [page['path']],max_tokens=16000,thinking=False)
         if page['page']==1:
             identity.apply(job['source_file_id'],identity.extract(page.get('text',''),result.get('title','')))
+        try:
+            entries = contracts.recognition_questions(result)
+        except provider.ProviderError:
+            provider.invalidate_response(job['id'], stage)
+            raise
         reference_page=bool(re.search(r'参考答案|答案[与及和]?解析|参考解答|数学答案',str(result.get('title') or '')))
-        entries=contracts.recognition_questions(result)
         reference_page=reference_page or bool(entries and all(q.get('reference_regions') and not q.get('statement_regions') for q in entries))
         reference_page=reference_page or page['page'] in unpack(job,'document_json').get('reference_pages',[])
         # A page beginning with an unnumbered continuation is linked only to the
@@ -122,7 +129,11 @@ def recognize(job):
                         # Only reference fields on an identified answer page are used;
                         # incomplete or guessed reprints must not replace the question.
                         item.update(continuation=True,stem='',options=[],subquestions=[],figures=[],statement_regions=[])
-        contracts.recognition(result)
+        try:
+            contracts.recognition(result)
+        except provider.ProviderError:
+            provider.invalidate_response(job['id'], stage)
+            raise
         located=layout.locate(page,result['questions'])
         for item in result['questions']:
             active(job['id'])
@@ -143,13 +154,14 @@ def recognize(job):
                     with db.transaction() as conn:
                         conn.execute('UPDATE ai_question SET source_json=? WHERE id=?',(db.dumps(source),qid))
                     continue
-                if source.get('rebuild_source'):
+                if source.get('rebuild_source') or not source.get('pages'):
                     source=dict(item);source.update(pages=[],statement_images=[],figure_paths=[])
                 # Only merge explicit continuation; duplicate question numbers are a human conflict.
                 elif not item.get('continuation'):
                     raise provider.ProviderError('duplicate_qno','同一文件题号重复：'+key+'。请分卷上传或指定页范围。')
                 else:
                     merge_continuation(source,item)
+                    contracts.question(source)
             else:
                 if item.get('continuation') and not item.get('stem'):
                     raise provider.ProviderError('orphan_continuation','选定页面含前页解答，但缺少原题：'+key)
@@ -211,7 +223,9 @@ def repair_statement_regions(job,row,source):
     for page in doc['pages']:
         if page['page'] not in bad_pages:continue
         hint={**source,'qno':row['original_qno'],'continuation':False}
-        found=layout.locate(page,[hint]).get(row['original_qno'])
+        nearby = [{'qno': str(b['text']), 'continuation': False}
+                  for b in page.get('number_boxes', []) if str(b['text']) != row['original_qno']]
+        found=layout.locate(page,[hint, *nearby]).get(row['original_qno'])
         if not found or found['method']!='pdf_boxed_number_anchors' or not found['reference_regions']:
             return source
         replacements[page['page']]=(page,found)
@@ -255,13 +269,15 @@ def process_question(job,row):
           '\n附件是已经分离的同一道题题面，按附件精确重录这一题。原题号为 '+row['original_qno']+
           '，整卷章节确定的题型为 '+source['qtype']+
           '。图中没有参考答案，不要补写reference。坐标相对这张题面截图。仅返回这一题。',clean,max_tokens=8000,thinking=False)
-        contracts.recognition(extract)
-        if len(extract['questions'])!=1 or extract['questions'][0]['qno']!=row['original_qno']:
+        extracted = contracts.recognition_questions(extract)
+        if len(extracted)!=1 or str(extracted[0].get('qno'))!=row['original_qno'] or extracted[0].get('continuation'):
             raise provider.ProviderError('question_identity','单题重录与原卷题号不一致，请检查题面分割')
-        refined=extract['questions'][0]
+        refined=extracted[0]
+        refined['qno']=row['original_qno']
         # A crop omits the single/multiple-choice section heading. Preserve that
         # metadata from the full-page pass instead of guessing it again.
         refined['qtype']=source['qtype']
+        contracts.question(refined)
         # Section headings also supply points that are absent from isolated crops.
         if source.get('total_points') is not None and source['total_points']>0:
             refined['total_points']=source['total_points']
@@ -343,9 +359,11 @@ def run_job(job):
             futures=[executor.submit(process,row) for row in rows]
             for future in as_completed(futures):
                 try:future.result()
-                except (provider.ProviderError,InterruptedError) as exc:
+                except Exception as exc:
                     with db.transaction() as conn:
-                        if isinstance(exc,provider.ProviderError):
+                        if not isinstance(exc,(provider.ProviderError,InterruptedError)):
+                            _fail_job(job, exc, conn)
+                        elif isinstance(exc,provider.ProviderError):
                             conn.execute('UPDATE ai_job SET state=?,error_json=?,updated_at=? WHERE id=? AND state=\'running\'',('budget_paused' if isinstance(exc,provider.BudgetPause) else 'failed',db.dumps({'code':exc.code,'message':str(exc)}),db.now(),job['id']))
                     for other in futures:other.cancel()
                     raise
@@ -363,11 +381,19 @@ def run_job(job):
             conn.execute('UPDATE ai_job SET state=?,error_json=?,updated_at=? WHERE id=? AND state=\'running\'',
               ('budget_paused' if isinstance(exc,provider.BudgetPause) else 'failed',db.dumps({'code':exc.code,'message':str(exc)}),db.now(),job['id']))
     except Exception as exc:
-        # 只记录异常类型和代码位置，不保存异常文本、局部变量或请求内容。
-        frames=[{'file':Path(f.filename).name,'line':f.lineno,'function':f.name}
-                for f in traceback.extract_tb(exc.__traceback__)]
         with db.transaction() as conn:
-            conn.execute("UPDATE ai_job SET state='failed',error_json=?,updated_at=? WHERE id=? AND state='running'",(db.dumps({'code':'processing_error','message':'本地文档处理失败：'+type(exc).__name__,'trace':frames}),db.now(),job['id']))
+            _fail_job(job, exc, conn)
+
+
+def _fail_job(job, exc, conn):
+    # Do not persist exception text, local variables, or request content.
+    frames = [{'file': Path(f.filename).name, 'line': f.lineno, 'function': f.name}
+              for f in traceback.extract_tb(exc.__traceback__)]
+    error = {'code': 'processing_error', 'message': '本地文档处理失败：' + type(exc).__name__,
+             'trace': frames}
+    conn.execute("UPDATE ai_job SET state='failed',error_json=?,updated_at=? WHERE id=? AND state='running'",
+                 (db.dumps(error), db.now(), job['id']))
+
 
 def _loop():
     # Hold an OS lock for the lifetime of the queue. Multiple UI servers may use

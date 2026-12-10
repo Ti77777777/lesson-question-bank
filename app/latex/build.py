@@ -61,6 +61,7 @@ def make_snapshot(collection_id: str, options: dict | None = None) -> dict:
     question_versions: dict[str, dict] = {}
     answers: dict[str, str] = {}
     from app import provenance
+    from app.api.content import _material_refs
     source_map=provenance.for_questions([item['question_id'] for item in items])
     for item in items:
         qid = item.get("question_id")
@@ -75,7 +76,7 @@ def make_snapshot(collection_id: str, options: dict | None = None) -> dict:
             "SELECT * FROM solution WHERE question_version_id = ? "
             "ORDER BY order_no, id", (version.get("id"),))
         assets = []
-        for ref in version.get("material_refs") or []:
+        for ref in _material_refs(version):
             asset = db.one("SELECT * FROM asset WHERE id = ?", (ref,))
             if asset:
                 assets.append(asset)
@@ -202,7 +203,7 @@ def _compile_version(work: Path, env: dict, tools: dict, version: str) -> dict:
                 "pages": None}
 
     return {"ok": True, "stage": "", "output": "\n".join(output),
-            "pages": _parse_pages(output[-1]) or _parse_pages("\n".join(output))}
+            "pages": next((n for log in reversed(output) if (n := _parse_pages(log)) is not None), None)}
 
 
 # ---------------------------------------------------------------- 校验
@@ -265,12 +266,12 @@ def _log_checks(work: Path, version: str) -> dict:
 _CJK = re.compile(r"[\u3400-\u9fff]")
 
 
-def _fragment(text: str) -> str:
+def _normalise_fingerprint(text: str) -> str:
     """答案正文的前 16 个非空白字符；去掉 LaTeX 命令与花括号后再比。"""
     cleaned = re.sub(r"\\[A-Za-z]+", "", str(text or ""))
     cleaned = re.sub(r"[{}$\\]", "", cleaned)
     cleaned = re.sub(r"\s+", "", cleaned)
-    return cleaned[:16]
+    return cleaned
 
 
 def _is_fingerprint(fragment: str) -> bool:
@@ -285,20 +286,27 @@ def _is_fingerprint(fragment: str) -> bool:
 def _leak_check(snapshot: dict, sources: str) -> tuple[str, list[str]]:
     """学生版源码全文核对：答案/解法首段若出现即判泄露。"""
     hits: list[str] = []
+    sources = _normalise_fingerprint(sources)
     for entry in entries(snapshot):
         qid = (entry.get("question") or {}).get("id") or "未知题目"
         version = entry.get("version") or {}
         candidates: list[tuple[str, str]] = []
         if version.get("answer"):
             candidates.append(("答案", str(version["answer"])))
+        if version.get("analysis"):
+            candidates.append(("解析", str(version["analysis"])))
+        teaching = version.get("teaching")
+        if isinstance(teaching, dict):
+            candidates.extend(("讲评", str(teaching[key]))
+                              for key in ("why", "key_step", "pitfalls", "probe") if teaching.get(key))
         for index, sol in enumerate(entry.get("solutions") or [], 1):
             if sol.get("steps"):
                 candidates.append(("解法%d" % index, str(sol["steps"])))
         for sub in version.get("subquestions") or []:
-            if sub.get("answer"):
+            if isinstance(sub, dict) and sub.get("answer"):
                 candidates.append(("小问答案", str(sub["answer"])))
         for kind, text in candidates:
-            frag = _fragment(text)
+            frag = _normalise_fingerprint(text)[:16]
             if not _is_fingerprint(frag):
                 continue
             if frag in sources:
@@ -315,10 +323,13 @@ def _build_dir(collection_id: str) -> Path:
     base = BUILD_ROOT / ("%s-%s" % (collection_id, _stamp()))
     target = base
     index = 2
-    while target.exists():
-        target = base.with_name("%s-%d" % (base.name, index))
-        index += 1
-    target.mkdir(parents=True, exist_ok=True)
+    while True:
+        try:
+            target.mkdir(parents=True)
+            break
+        except FileExistsError:
+            target = base.with_name("%s-%d" % (base.name, index))
+            index += 1
     (target / "tmp").mkdir(exist_ok=True)
     return target
 
@@ -358,14 +369,18 @@ def _copy_assets(snapshot: dict, work: Path, archive: Path | None = None) -> tup
     available: set[str] = set()
     notes: list[str] = []
     for asset, dest, rel in exbook.asset_targets(snapshot):
+        if not (work / dest).resolve().is_relative_to((work / "assets").resolve()):
+            continue
+        project_file = (db.ROOT / rel).resolve() if rel else None
         archived_file = archive / dest if archive else None
-        if archived_file is not None and archived_file.is_file():
+        if archived_file is not None and archived_file.resolve().is_relative_to(archive.resolve()) and archived_file.is_file():
             source = archived_file
-        elif rel and (db.ROOT / rel).is_file():
+        elif project_file and project_file.is_relative_to((db.ROOT / "assets").resolve()) and project_file.is_file():
             # 重导时归档缺图，退回当前项目的同名文件；版式看起来一样，
             # 内容可能已经被换过，必须留痕，不能静默替换。
-            source = db.ROOT / rel
-            notes.append("[构建] 归档缺素材，改用当前文件：%s" % rel)
+            source = project_file
+            if archive:
+                notes.append("[构建] 归档缺素材，改用当前文件：%s" % rel)
         else:
             notes.append("[构建] 素材文件缺失：%s" % (rel or asset.get("id")))
             continue
@@ -387,7 +402,48 @@ def _sha256(path: Path) -> str | None:
 
 
 # ---------------------------------------------------------------- 主流程
+def _validate_fragments(snapshot: dict) -> None:
+    from app.ai.contracts import validate_tex_commands
+    from app.ai.provider import ProviderError
+    from app.server import ApiError
+
+    commands = {'blank', 'blankbox', 'blankline', 'textcircled', 'noindent',
+                'hfill', 'textnormal', 'emph', 'smallskip', 'medskip', 'bigskip',
+                'centering', 'raggedright', 'rule', 'linewidth', 'textwidth', 'textdegree'}
+    environments = {'tabular*', 'center', 'flushleft', 'flushright', 'description'}
+
+    def validate(value, field):
+        if isinstance(value, str):
+            try:
+                validate_tex_commands(value, field, commands, environments)
+            except ProviderError as exc:
+                raise ApiError(422, 'tex_content', str(exc)) from None
+
+    for section in snapshot.get('sections', []):
+        validate(section.get('intro'), '分节导语')
+    for entry in entries(snapshot):
+        version = entry.get('version') or {}
+        label = (entry.get('question') or {}).get('id') or '题目'
+        for field in ('stem', 'answer', 'analysis'):
+            validate(version.get(field), f'{label} {field}')
+        for option in version.get('options') or []:
+            validate(option.get('text') if isinstance(option, dict) else option, f'{label} 选项')
+        for sub in version.get('subquestions') or []:
+            if not isinstance(sub, dict):
+                continue
+            for field in ('text', 'answer'):
+                validate(sub.get(field), f'{label} 小问 {field}')
+        for solution in entry.get('solutions') or []:
+            for field in ('steps', 'conditions', 'teacher_tip'):
+                validate(solution.get(field), f'{label} 解法 {field}')
+        teaching = version.get('teaching')
+        if isinstance(teaching, dict):
+            for field in ('why', 'key_step', 'pitfalls', 'probe', 'question_tail'):
+                validate(teaching.get(field), f'{label} 讲评 {field}')
+
+
 def _build(snapshot: dict, options: dict, action: str, archive: Path | None = None) -> dict:
+    _validate_fragments(snapshot)
     collection = snapshot.get("collection") or {}
     collection_id = collection.get("id") or ""
     work = _build_dir(collection_id)
@@ -432,7 +488,23 @@ def _build(snapshot: dict, options: dict, action: str, archive: Path | None = No
             results[version] = {"ok": False, "stage": "前序失败已停止", "output": "",
                                 "pages": None}
             continue
-        result = _compile_version(work, env, tools, version)
+        compile_dir = work / ('compile-' + version)
+        compile_dir.mkdir()
+        (compile_dir / 'tmp').mkdir()
+        for name in ('config.tex', 'ExBook.cls', version + '.tex'):
+            if (work / name).is_file():
+                shutil.copy2(work / name, compile_dir / name)
+        if version == 'student':
+            shutil.copy2(work / 'body.tex', compile_dir / 'body.tex')
+        for folder in ('img', 'assets'):
+            if (work / folder).is_dir():
+                shutil.copytree(work / folder, compile_dir / folder)
+        temp = str((compile_dir / 'tmp').resolve())
+        result = _compile_version(compile_dir, dict(env, TEMP=temp, TMP=temp), tools, version)
+        for suffix in ('.log', '.pdf'):
+            artifact = compile_dir / (version + suffix)
+            if artifact.is_file():
+                shutil.copy2(artifact, work / artifact.name)
         results[version] = result
         if not result["ok"]:
             failure = "%s：%s" % (version, result["stage"])
@@ -516,6 +588,8 @@ def _build(snapshot: dict, options: dict, action: str, archive: Path | None = No
         shutil.move(str(release_dir), str(target))
         notes.append("[构建] 发布物编号 %s 被重用，原目录已移至 %s"
                      % (release_id, db.rel_to_root(target)))
+    if notes:
+        checks["warnings"] = list(dict.fromkeys([*notes, *checks["warnings"]]))[:20]
     release_dir.mkdir(parents=True, exist_ok=True)
     for name in ("student.tex", "answer.tex", "teacher.tex", "body.tex", "config.tex"):
         shutil.copy2(work / name, release_dir / name)
@@ -609,7 +683,8 @@ def _build(snapshot: dict, options: dict, action: str, archive: Path | None = No
 
 def build_release(collection_id: str, options: dict | None = None) -> dict:
     """按题单当前数据生成讲义、编译并登记发布物（docs/API.md §10）。"""
-    snapshot = make_snapshot(collection_id, options)
+    with db.read_transaction():
+        snapshot = make_snapshot(collection_id, options)
     resolved = snapshot.get("options") or exbook.normalise_options(options)
     return _build(snapshot, resolved, "release.build")
 
@@ -621,6 +696,7 @@ def build_preview(snapshot: dict, version: str) -> dict:
     tools = _tools()
     if not all(tools.values()):
         raise ApiError(503, 'latex_missing', '实际PDF校样需要安装配套的 XeLaTeX 与 xdvipdfmx；仍可使用快速预览')
+    _validate_fragments(snapshot)
     token = uuid.uuid4().hex
     parent = BUILD_ROOT / '_previews'
     parent.mkdir(parents=True, exist_ok=True)
@@ -665,6 +741,6 @@ def rebuild_release(release_id: str, options: dict | None = None) -> dict:
     merged.update({k: v for k, v in (options or {}).items() if v not in (None, "")})
     resolved = exbook.normalise_options(merged, snapshot.get("collection"))
     snapshot["options"] = resolved
-    archived_path = row.get('student_path') or row.get('teacher_path')
+    archived_path = row.get('student_path') or row.get('answer_path') or row.get('teacher_path')
     archive = db.abs_path(archived_path).parent if archived_path else db.store_dir('releases') / release_id
     return _build(snapshot, resolved, "release.rebuild", archive)

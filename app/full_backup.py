@@ -52,9 +52,10 @@ def allowed(name):
 
 def create():
     if not LOCK.acquire(blocking=False):raise ApiError(409,'busy','正在创建备份，请稍后再试')
-    target=None
+    temporary = None
     try:
         bid='QB-'+uuid.uuid4().hex;target=folder()/(bid+'.zip')
+        temporary = target.with_suffix('.tmp')
         build=db.store_dir('build');build.mkdir(parents=True,exist_ok=True)
         with workspace_temp(build) as tmp:
             snapshot=Path(tmp)/'qbank.db'
@@ -63,18 +64,43 @@ def create():
                 if conn.execute("SELECT 1 FROM ai_job WHERE state IN ('running','queued')").fetchone() or conn.execute("SELECT 1 FROM ai_step_run WHERE state='running'").fetchone():
                     raise ApiError(409,'running','请先暂停 AI 任务并等待当前请求结束，再创建完整备份')
                 with closing(sqlite3.connect(db.DB_PATH)) as src,closing(sqlite3.connect(snapshot)) as dest:src.backup(dest)
-                paths=[]
-                for name in DIRECTORIES:
-                    directory=db.ROOT/name
-                    if directory.exists():paths.extend(p for p in directory.rglob('*') if p.is_file())
+                paths = []
+                # Reference data from the current database, including legacy layouts.
+                for sql in ('SELECT rel_path FROM source_file', 'SELECT rel_path FROM asset',
+                            'SELECT rel_path FROM import_batch'):
+                    for row in conn.execute(sql):
+                        if row[0]:
+                            path = db.abs_path(row[0])
+                            if path.is_file():
+                                paths.append(path)
+                            if path.is_file() and sql.endswith('import_batch'):
+                                paths.extend(p for p in path.parent.rglob('*') if p.is_file())
+                for name in ('app', 'templates'):
+                    paths.extend(p for p in (db.ROOT / name).rglob('*') if p.is_file())
+                releases = db.store_dir('releases')
+                for row in conn.execute('SELECT id,student_path,answer_path,teacher_path FROM release'):
+                    rel = row['student_path'] or row['answer_path'] or row['teacher_path']
+                    folder_path = db.abs_path(rel).parent if rel else releases / row['id']
+                    if folder_path.resolve().is_relative_to((db.ROOT / 'releases').resolve()):
+                        paths.extend(p for p in folder_path.rglob('*') if p.is_file())
+                # Evidence crops may not have been adopted as assets yet.
+                ai_assets = db.store_dir('assets') / 'ai'
+                for row in conn.execute('SELECT id FROM ai_job'):
+                    paths.extend(p for p in (ai_assets / row[0]).rglob('*') if p.is_file())
+                for row in conn.execute('SELECT rel_path FROM ai_evidence_region'):
+                    if row[0]:
+                        paths.append(db.abs_path(row[0]))
+                for row in conn.execute('SELECT file_rel_path FROM inbox_item'):
+                    if row[0]:
+                        paths.append(db.abs_path(row[0]))
                 docs=db.store_dir('build')/'_ai/documents'
                 if docs.exists():paths.extend(p for p in docs.rglob('*') if p.is_file())
                 for name in ('run.py','README.md','package.json','data/schema.sql','data/catalog_plan.json'):
                     if (db.ROOT/name).is_file():paths.append(db.ROOT/name)
                 files={}
-                with zipfile.ZipFile(target,'w',zipfile.ZIP_DEFLATED) as z:
+                with zipfile.ZipFile(temporary,'w',zipfile.ZIP_DEFLATED) as z:
                     for p in sorted(set(paths)):
-                        if p.is_symlink() or not p.resolve().is_relative_to(db.ROOT.resolve()):continue
+                        if not p.is_file() or p.is_symlink() or not p.is_relative_to(db.ROOT) or not p.resolve().is_relative_to(db.ROOT.resolve()):continue
                         name=p.relative_to(db.ROOT).as_posix()
                         # Map isolated test/demo document caches to the portable production layout.
                         if p.is_relative_to(docs):name='build/_ai/documents/'+p.relative_to(docs).as_posix()
@@ -88,11 +114,12 @@ def create():
                               'credentials_included':False,'questions':conn.execute('SELECT count(*) FROM question WHERE merged_into IS NULL').fetchone()[0]}
                     z.writestr('manifest.json',json.dumps(manifest,ensure_ascii=False,indent=2))
                 db.audit('full_backup','system',bid,{'files':len(files)})
+        temporary.replace(target)
         return {'id':bid,'bytes':target.stat().st_size,'created_at':manifest['created_at'],'files':len(files),'questions':manifest['questions']}
-    except Exception:
-        if target:target.unlink(missing_ok=True)
-        raise
-    finally:LOCK.release()
+    finally:
+        if temporary:
+            temporary.unlink(missing_ok=True)
+        LOCK.release()
 
 
 def inspect(path):
@@ -112,11 +139,17 @@ def inspect(path):
             if set(files)!=set(names)-{'manifest.json'} or not {'data/qbank.db','data/schema.sql','run.py'}<=set(files):raise ValueError('备份文件与清单不一致')
             with z.open('data/qbank.db') as database:
                 if database.read(16)!=b'SQLite format 3\x00':raise ValueError('备份中的数据库文件无效')
+            total_read = 0
             for name,item in files.items():
                 if not isinstance(item,dict):raise ValueError('备份清单格式无效')
                 h=hashlib.sha256();size=0
                 with z.open(name) as stream:
-                    while chunk:=stream.read(1024**2):h.update(chunk);size+=len(chunk)
+                    while chunk := stream.read(1024**2):
+                        size += len(chunk)
+                        total_read += len(chunk)
+                        if size > z.getinfo(name).file_size or total_read > 4 * 1024**3:
+                            raise ValueError('备份解压内容超出限制')
+                        h.update(chunk)
                 if size!=item.get('bytes') or h.hexdigest()!=item.get('sha256'):raise ValueError('备份文件校验失败：'+name)
             return manifest
     except (ValueError,KeyError,zipfile.BadZipFile,RuntimeError,OSError) as exc:

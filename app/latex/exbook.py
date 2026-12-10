@@ -100,7 +100,8 @@ def _num(value) -> str:
         number = float(value)
     except (TypeError, ValueError):
         return "0"
-    return ("%g" % number)
+    from decimal import Decimal
+    return format(Decimal("%g" % number), "f")
 
 
 def _cn(index: int) -> str:
@@ -244,7 +245,7 @@ def _answer_text(version: dict) -> str:
     keys = version.get("answer_keys") or []
     if isinstance(keys, str):
         keys = [keys]
-    keys = [str(k) for k in keys if str(k).strip()]
+    keys = [plain(k) for k in keys if str(k).strip()]
     if keys and version.get("qtype") in ("single", "multi"):
         label = "、".join(keys)
         if not ans:
@@ -270,7 +271,7 @@ def _label_text(text: str) -> str:
 
     这里把标签里的半角空格换成控制空格，强制留出一个词距。
     """
-    return str(text or "").strip().replace(" ", "\\ ")
+    return plain(" ".join(str(text or "").split())).replace(" ", "\\ ")
 
 
 def _teaching_notes(version: dict) -> str | None:
@@ -334,7 +335,7 @@ def _analysis_block(entry: dict, item: dict, subs: list[dict],
         for sub in subs:
             sub_answer = str(sub.get("answer") or "").strip()
             if sub_answer:
-                pairs.append("（%s）%s" % (sub.get("key"), sub_answer))
+                pairs.append("（%s）%s" % (plain(" ".join(str(sub.get("key") or "").split())), sub_answer))
         # 题面已给出整题答案时不再重复一份「小问答案」
         if pairs and not answer:
             answer_parts.append("；".join(pairs))
@@ -353,27 +354,33 @@ def _cut_safely(text: str, limit: int) -> str:
     公式拦腰截断，编译时报 Missing $。这里先跳到第一个「不在公式里」的句读，
     没有句读再按长度截断，且截断点必须落在公式之外。
     """
+    from app.math_notation import math_spans
     text = text.strip()
-    if not text or text.count("$") % 2:      # 公式本身不闭合，宁可不提示
-        return ""
-    depth = 0
-    cut = 0
-    for i, ch in enumerate(text):
-        if ch == "$":
-            depth ^= 1
-        elif depth == 0 and ch in "，。；;：:！？!?":
-            cut = i + 1
-            break
-    if not cut:
-        if len(text) <= limit:
-            return text
-        depth = 0
-        for i, ch in enumerate(text[:limit]):
-            if ch == "$":
-                depth ^= 1
-            if depth == 0:
-                cut = i + 1
+    spans = {start: end for start, end, *_ in math_spans(text)}
+    depth = cut = i = 0
+    while i < len(text) and i < limit:
+        if i in spans:
+            i = spans[i]
+        elif text[i] == '\\':
+            token = re.match(r'\\(?:[A-Za-z]+|.)', text[i:])
+            if not token:
+                break
+            i += token.end()
+        else:
+            char = text[i]
+            if char == '$':
+                break
+            if char == '{':
+                depth += 1
+            elif char == '}':
+                depth -= 1
+            i += 1
+            if depth == 0 and char in '，。；;：:！？!?':
+                return text[:i].strip()
+        if depth == 0 and i <= limit:
+            cut = i
     return text[:cut].strip()
+
 
 
 def _hint_latex(item: dict, version: dict) -> str | None:
@@ -417,7 +424,7 @@ def _item_block(snapshot: dict, item: dict, version: str, number: int,
                     if source and (snapshot.get('options') or {}).get('show_sources') else '')
     if item.get("keep_together"):
         parts.append("\\begin{samepage}")
-    parts.append("\\qitem " + optional + source_label + _stem_latex(qversion) + score)
+    parts.append("\\qitem\\relax " + optional + source_label + _stem_latex(qversion) + score)
 
     for asset in entry.get("assets") or []:
         if teaching.get('asset_placement') == 'inline':
@@ -439,7 +446,7 @@ def _item_block(snapshot: dict, item: dict, version: str, number: int,
     if subs:
         lines = ["\\par\\begin{subqitems}"]
         for sub in subs:
-            lines.append("\\subqitem " + str(sub.get("text") or "").strip())
+            lines.append("\\subqitem\\relax " + str(sub.get("text") or "").strip())
         lines.append("\\end{subqitems}")
         parts.append("\n".join(lines))
     if teaching.get('question_tail'):
@@ -462,7 +469,22 @@ def _item_block(snapshot: dict, item: dict, version: str, number: int,
     parts.append("\\par")
     if item.get("keep_together"):
         parts.append("\\end{samepage}")
-    return "\n".join(parts)
+    body = "\n".join(parts)
+    if available is None:
+        return body
+    from app.ai.contracts import IMAGE_COMMAND
+    images = {asset.get("rel_path"): asset_dest(asset)
+              for asset in entry.get("assets") or [] if asset.get("id") in available}
+    images.update({dest: dest for dest in list(images.values()) if dest})
+
+    def replace_image(match):
+        path = images.get(match[2])
+        if path is None:
+            return r"\textit{（题图缺失）}"
+        options = "[" + match[1] + "]" if match[1] else ""
+        return r"\qbankimage" + options + "{" + path + "}"
+
+    return IMAGE_COMMAND.sub(replace_image, body)
 
 
 # ---------------------------------------------------------------- 正文
@@ -492,13 +514,15 @@ def _blocks(snapshot: dict) -> list[tuple[dict, list[dict]]]:
 def render_body(snapshot: dict, options: dict | None, version: str,
                 available: set[str] | None = None) -> str:
     """生成正文。version 取 student / answer / teacher；题号全篇连续 1–N。"""
+    if options is not None:
+        snapshot = dict(snapshot, options=options)
     out: list[str] = []
     counter = 0
     for section, items in _blocks(snapshot):
         section_break = bool(items and items[0].get('page_break_before') and counter > 0)
         if section_break:
             out.append("\\clearpage")
-        out.append("\\section{%s}" % plain(section.get("title") or "未命名分节"))
+        out.append("\\section{%s}" % plain(" ".join(str(section.get("title") or "未命名分节").split())))
         intro = str(section.get("intro") or "").strip()
         if intro:
             out.append(intro)

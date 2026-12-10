@@ -124,7 +124,7 @@ function segmentToHtml(raw) {
 // 导入图片保持在原题干/选项/解析的位置，不把解析图额外塞进学生题面。
 export function richToHtml(raw) {
   const source = String(raw ?? '');
-  const blockRe = /\\begin\{tabular\}\{([|lcr\s]+)\}([\s\S]*?)\\end\{tabular\}|\\qbankimage(?:\[[^\]]*\])?\{(assets\/[A-Za-z0-9_./-]+)\}/g;
+  const blockRe = /\\begin\{tabular\}\{([|lcr\s]+)\}([\s\S]*?)\\end\{tabular\}|\\qbankimage\s*(?:\[[^\]]*\]\s*)?\{(assets\/[A-Za-z0-9_./-]+)\}/g;
   let result = '';
   let last = 0;
   let match;

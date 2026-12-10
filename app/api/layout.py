@@ -151,7 +151,8 @@ def pdf(req):
     version = req.json.get('version', 'student')
     if version not in ('student', 'answer', 'teacher'):
         raise ApiError(400, 'layout', '请选择学生版、答案版或教师版')
-    snap, _ = snapshot(req.params['cid'], req.json.get('layout'))
+    with db.read_transaction():
+        snap, _ = snapshot(req.params['cid'], req.json.get('layout'))
     if not snap['items']: raise ApiError(409, 'empty_collection', '题单为空，请先加入题目')
     if not _compiler.acquire(blocking=False):
         raise ApiError(409, 'preview_busy', '已有PDF校样正在生成，请稍后重试')

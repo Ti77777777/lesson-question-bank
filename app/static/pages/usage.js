@@ -390,7 +390,7 @@ export default async function mount(root, ctx) {
         <td>${esc(USAGE_PURPOSES[row.purpose] || row.purpose || '—')}</td>
         <td class="mono" style="font-size:var(--font-14);">${esc(row.release_id || '—')}</td>
         <td>${usageItemsText(row)}</td>
-        <td><button type="button" class="btn btn-sm" data-feedback="${esc(row.id)}">反馈${Number(row.feedback_count) ? ` ${esc(row.feedback_count)}` : ''}</button></td>
+        <td><button type="button" class="btn btn-sm" data-feedback="${esc(row.id)}" data-feedback-count="${Number(row.feedback_count)||0}">反馈${Number(row.feedback_count) ? ` ${esc(row.feedback_count)}` : ''}</button></td>
       </tr>
       <tr hidden data-fb-row="${esc(row.id)}"><td colspan="7" style="background:#fcfbf9;">
         <div data-fb-list="${esc(row.id)}"></div>
@@ -416,7 +416,8 @@ export default async function mount(root, ctx) {
     if (!row) return;
     if (!row.hidden) {
       row.hidden = true;
-      btn.textContent = '反馈';
+      const count = Number(btn.dataset.feedbackCount);
+      btn.textContent = count ? '反馈 ' + count : '反馈';
       return;
     }
     row.hidden = false;

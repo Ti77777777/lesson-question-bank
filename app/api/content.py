@@ -13,6 +13,7 @@ import base64
 import binascii
 import difflib
 import hashlib
+import math
 import re
 from datetime import datetime, timedelta
 
@@ -110,8 +111,8 @@ def _as_float(value, field: str):
         num = float(value)
     except (TypeError, ValueError):
         raise ApiError(400, "bad_field", f"字段 {field} 必须是数字")
-    if num < 0:
-        raise ApiError(400, "bad_field", f"字段 {field} 不能为负")
+    if not math.isfinite(num) or num < 0:
+        raise ApiError(400, "bad_field", f"字段 {field} 必须是非负有限数")
     return num
 
 
@@ -192,6 +193,11 @@ def _assert_editable_version(question: dict, version_id: str) -> None:
 
 
 # ------------------------------------------------------------------ 审校状态
+def _material_refs(version):
+    refs = version.get("material_refs")
+    return [ref for ref in refs if isinstance(ref, str)] if isinstance(refs, list) else []
+
+
 def _review_status_bulk(version_ids: list[str]) -> dict[str, dict]:
     """批量计算版本七项审校状态，返回 {version_id: {item: result}}。
 
@@ -211,7 +217,7 @@ def _review_status_bulk(version_ids: list[str]) -> dict[str, dict]:
     sol_ids = [s["id"] for s in solutions]
     refs: list[str] = []
     for ver in versions.values():
-        for ref in (ver.get("material_refs") or []):
+        for ref in _material_refs(ver):
             if ref not in refs:
                 refs.append(ref)
 
@@ -254,7 +260,7 @@ def _review_status_bulk(version_ids: list[str]) -> dict[str, dict]:
             # 无解法时，analysis 视作方法解析，以版本级 solution 项为准
             status["solution"] = latest.get(("question_version", vid, "solution"), "pending")
 
-        ver_refs = versions.get(vid, {}).get("material_refs") or []
+        ver_refs = _material_refs(versions.get(vid, {}))
         if not ver_refs:
             status["figure"] = "na"
         else:
@@ -386,7 +392,7 @@ def _reviews_of(qid: str, versions: list[dict]) -> list[dict]:
         version_ids)] if version_ids else []
     refs: list[str] = []
     for ver in versions:
-        for ref in (ver.get("material_refs") or []):
+        for ref in _material_refs(ver):
             if ref not in refs:
                 refs.append(ref)
 
@@ -569,14 +575,27 @@ def _insert_question_tags(conn, qid: str, tags, ts: str) -> None:
             "VALUES(?,?,?,?,?)", (qid, tid, role, source, ts))
 
 
+def _validate_version_fields(fields):
+    for field, element_type in (("material_refs", str), ("answer_keys", str),
+                                ("subquestions", dict)):
+        value = fields.get(field)
+        if value is not None and (not isinstance(value, list) or
+                                  any(not isinstance(item, element_type) for item in value)):
+            raise ApiError(400, "bad_field", f"{field} 的数组元素格式无效")
+    teaching = fields.get("teaching")
+    if teaching is not None and not isinstance(teaching, dict):
+        raise ApiError(400, "bad_field", "teaching 必须是对象")
+
+
 def _create_question(data: dict, conn) -> str:
     """新建题目：question + version 1 + solutions + tags + occurrence，一次事务完成。"""
+    _validate_version_fields(data)
     qtype = _text(data.get("qtype"))
     if qtype not in QTYPES:
         raise ApiError(400, "bad_qtype", "题型必须是 single、multi、blank、solve 之一")
     stem = data.get("stem")
-    if not _text(stem):
-        raise ApiError(400, "missing_field", "缺少必填字段：stem")
+    if not isinstance(stem, str) or not stem.strip():
+        raise ApiError(400, "missing_field", "stem 必须是非空文本")
 
     options = data.get("options")
     if options is not None and not isinstance(options, list):
@@ -725,24 +744,24 @@ def inbox_update(req):
 
 @post("/api/inbox/{iid}/promote")
 def inbox_promote(req):
-    item = _inbox_or_404(req.params["iid"])
-    if item["status"] == "organized" and item["question_id"]:
-        raise ApiError(409, "already_organized",
-                       f"该收题条目已整理为题目 {item['question_id']}")
-
-    payload = dict(req.json)
-    occ = payload.get("occurrence")
-    occ = dict(occ) if isinstance(occ, dict) else {}
-    if payload.get("source_id") and not occ.get("source_id"):
-        occ["source_id"] = payload["source_id"]
-    if item.get("raw_text") and not _text(occ.get("raw_text")):
-        occ["raw_text"] = item["raw_text"]
-    if "pending" not in occ:
-        occ["pending"] = 0 if occ.get("source_id") else 1
-    payload["occurrence"] = occ
-    payload.setdefault("created_by", item.get("operator") or "教师")
-
     with db.transaction() as conn:
+        item = _inbox_or_404(req.params["iid"])
+        if item["status"] == "organized" and item["question_id"]:
+            raise ApiError(409, "already_organized",
+                           f"该收题条目已整理为题目 {item['question_id']}")
+
+        payload = dict(req.json)
+        occ = payload.get("occurrence")
+        occ = dict(occ) if isinstance(occ, dict) else {}
+        if payload.get("source_id") and not occ.get("source_id"):
+            occ["source_id"] = payload["source_id"]
+        if item.get("raw_text") and not _text(occ.get("raw_text")):
+            occ["raw_text"] = item["raw_text"]
+        if "pending" not in occ:
+            occ["pending"] = 0 if occ.get("source_id") else 1
+        payload["occurrence"] = occ
+        payload.setdefault("created_by", item.get("operator") or "教师")
+
         qid = _create_question(payload, conn)
         conn.execute(
             "UPDATE inbox_item SET question_id = ?, status = 'organized', updated_at = ? "
@@ -858,6 +877,9 @@ def _safe_filename(name: str) -> str:
     raw = raw.split("/")[-1]
     raw = raw.replace("..", "").strip().strip(".")
     raw = re.sub(r'[<>:"|?*\x00-\x1f]', "_", raw)
+    raw = raw.rstrip(" .")
+    if re.fullmatch(r"(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])", raw.split(".")[0].rstrip(), re.I):
+        raise ApiError(400, "bad_filename", "文件名不能使用 Windows 保留设备名")
     return raw or "file"
 
 
@@ -874,35 +896,41 @@ def source_file_upload(req):
         raise ApiError(400, "bad_base64", "content_b64 不是合法的 base64 内容")
 
     digest = hashlib.sha256(blob).hexdigest()
-    exists = db.one("SELECT id, filename FROM source_file WHERE source_id = ? AND sha256 = ?",
-                    (source["id"], digest))
-    if exists:
-        raise ApiError(409, "duplicate_file", "该文件已登记过",
-                       {"file_id": exists["id"], "filename": exists["filename"]})
-
+    pages = _as_int(req.body("pages"), "pages", 1)
     folder = db.store_dir("sources") / source["id"]
     folder.mkdir(parents=True, exist_ok=True)
-    target = folder / filename
-    if target.exists():
-        stem, dot, ext = filename.rpartition(".")
-        if not dot:
-            stem, ext = filename, ""
-            dot = ""
-        target = folder / f"{stem}-{digest[:8]}{dot}{ext}"
-    target.write_bytes(blob)
-    rel_path = db.rel_to_root(target)
-
-    ts = db.now()
-    with db.transaction() as conn:
-        fid = db.next_id(conn, "SF")
-        conn.execute(
-            "INSERT INTO source_file(id, source_id, filename, rel_path, sha256, bytes, "
-            "pages, uploaded_at, note) VALUES(?,?,?,?,?,?,?,?,?)",
-            (fid, source["id"], target.name, rel_path, digest, len(blob),
-             _as_int(req.body("pages"), "pages"), ts, req.body("note")))
-        db.audit("upload_source_file", "source_file", fid,
-                 {"source_id": source["id"], "filename": target.name, "sha256": digest,
-                  "bytes": len(blob)})
+    written = None
+    try:
+        with db.transaction() as conn:
+            exists = db.one("SELECT id, filename FROM source_file WHERE source_id = ? AND sha256 = ?",
+                            (source["id"], digest))
+            if exists:
+                raise ApiError(409, "duplicate_file", "该文件已登记过",
+                               {"file_id": exists["id"], "filename": exists["filename"]})
+            fid = db.next_id(conn, "SF")
+            target = folder / filename
+            if target.exists():
+                from pathlib import Path
+                parts = Path(filename)
+                target = folder / f"{parts.stem}-{fid}{parts.suffix}"
+            with target.open("xb") as stream:
+                written = target
+                stream.write(blob)
+            rel_path = db.rel_to_root(target)
+            conn.execute(
+                "INSERT INTO source_file(id, source_id, filename, rel_path, sha256, bytes, "
+                "pages, uploaded_at, note) VALUES(?,?,?,?,?,?,?,?,?)",
+                (fid, source["id"], target.name, rel_path, digest, len(blob),
+                 pages, db.now(), req.body("note")))
+            db.audit("upload_source_file", "source_file", fid,
+                     {"source_id": source["id"], "filename": target.name, "sha256": digest,
+                      "bytes": len(blob)})
+    except FileExistsError:
+        raise ApiError(409, "duplicate_file", "目标文件已存在，请换一个文件名") from None
+    except Exception:
+        if written:
+            written.unlink(missing_ok=True)
+        raise
     row = db.one("SELECT * FROM source_file WHERE id = ?", (fid,))
     row["url"] = "/files/" + rel_path
     return row
@@ -940,15 +968,20 @@ def occurrence_create(req):
 @patch("/api/occurrences/{oid}")
 def occurrence_update(req):
     occ = _occurrence_or_404(req.params["oid"])
-    data = req.json
+    data = dict(req.json)
     fields = ("question_version_id", "source_id", "source_file_id", "pdf_page",
               "print_page", "qno", "screenshot_asset_id", "raw_text", "ocr_tool",
               "ocr_at", "ocr_suspect", "pending", "note")
+    for field in ("source_id", "source_file_id", "question_version_id", "screenshot_asset_id"):
+        if field in data:
+            data[field] = _text(data[field]) or None
+    if "pending" in data:
+        data["pending"] = _as_int(data["pending"], "pending", 0, 1) or 0
     if "source_id" in data and data["source_id"]:
         _source_or_404(data["source_id"])
     if "question_version_id" in data and data["question_version_id"]:
-        if db.one("SELECT 1 AS x FROM question_version WHERE id = ?",
-                  (data["question_version_id"],)) is None:
+        if db.one("SELECT 1 AS x FROM question_version WHERE id = ? AND question_id = ?",
+                  (data["question_version_id"], occ["question_id"])) is None:
             raise ApiError(404, "not_found",
                            f"题目版本 {data['question_version_id']} 不存在")
     sets = [f"{f} = ?" for f in fields if f in data]
@@ -964,6 +997,13 @@ def occurrence_update(req):
 
     params.append(occ["id"])
     with db.transaction() as conn:
+        file_id = data.get("source_file_id", occ.get("source_file_id"))
+        if file_id and not conn.execute("SELECT 1 FROM source_file WHERE id = ? AND source_id = ?",
+                                        (file_id, source_id)).fetchone():
+            raise ApiError(400, "bad_occurrence", "原卷文件不属于所选来源")
+        asset_id = data.get("screenshot_asset_id")
+        if asset_id and not conn.execute("SELECT 1 FROM asset WHERE id = ?", (asset_id,)).fetchone():
+            raise ApiError(400, "bad_occurrence", "截图素材不存在")
         conn.execute(f"UPDATE occurrence SET {', '.join(sets)} WHERE id = ?", params)
         db.audit("update_occurrence", "occurrence", occ["id"],
                  {f: data[f] for f in fields if f in data})
@@ -972,13 +1012,13 @@ def occurrence_update(req):
 
 @delete("/api/occurrences/{oid}")
 def occurrence_delete(req):
-    occ = _occurrence_or_404(req.params["oid"])
-    others = db.scalar("SELECT COUNT(*) FROM occurrence WHERE question_id = ? AND id <> ?",
-                       (occ["question_id"], occ["id"]))
-    if not others:
-        raise ApiError(409, "last_occurrence",
-                       "题目至少保留一个出处；如果出处不明，请先把这条出处标为待确认")
     with db.transaction() as conn:
+        occ = _occurrence_or_404(req.params["oid"])
+        others = db.scalar("SELECT COUNT(*) FROM occurrence WHERE question_id = ? AND id <> ?",
+                           (occ["question_id"], occ["id"]))
+        if not others:
+            raise ApiError(409, "last_occurrence",
+                           "题目至少保留一个出处；如果出处不明，请先把这条出处标为待确认")
         conn.execute("DELETE FROM occurrence WHERE id = ?", (occ["id"],))
         db.audit("delete_occurrence", "occurrence", occ["id"],
                  {"question_id": occ["question_id"], "source_id": occ["source_id"]})
@@ -1032,6 +1072,8 @@ def question_update(req):
                 value = _as_int(value, field, 1, 5)
             elif field in ("time_solve_min", "time_explain_min"):
                 value = _as_float(value, field)
+            elif field in ("status", "rec_level"):
+                value = _text(value) or None
             sets.append(f"{field} = ?")
             params.append(value)
     if not sets:
@@ -1040,6 +1082,8 @@ def question_update(req):
     params.append(db.now())
     params.append(question["id"])
     with db.transaction() as conn:
+        if _text(data.get('status')) == 'active' and _question_or_404(question['id']).get('merged_into'):
+            raise ApiError(409, 'merged', '已合并的题目不能重新启用')
         conn.execute(f"UPDATE question SET {', '.join(sets)} WHERE id = ?", params)
         db.audit("update_question", "question", question["id"],
                  {f: data[f] for f in MANAGE_FIELDS if f in data})
@@ -1048,27 +1092,28 @@ def question_update(req):
 
 @post("/api/questions/{qid}/versions")
 def question_new_version(req):
-    question = _question_or_404(req.params["qid"])
-    if question.get("merged_into"):
-        raise ApiError(409, "merged",
-                       f"题目 {question['id']} 已合并到 {question['merged_into']}，不能再建版本")
-    base = _current_version_of(question)
-    data = req.json
-
-    qtype = _text(data.get("qtype")) if "qtype" in data else base["qtype"]
-    if qtype not in QTYPES:
-        raise ApiError(400, "bad_qtype", "题型必须是 single、multi、blank、solve 之一")
-    stem = data.get("stem") if "stem" in data else base["stem"]
-    if not _text(stem):
-        raise ApiError(400, "missing_field", "缺少必填字段：stem")
-    if "options" in data and data["options"] is not None and not isinstance(data["options"], list):
-        raise ApiError(400, "bad_field", "options 必须是数组")
-    if "material_refs" in data and data["material_refs"] is not None \
-            and not isinstance(data["material_refs"], list):
-        raise ApiError(400, "bad_field", "material_refs 必须是数组")
-
-    ts = db.now()
     with db.transaction() as conn:
+        question = _question_or_404(req.params["qid"])
+        if question.get("merged_into"):
+            raise ApiError(409, "merged",
+                           f"题目 {question['id']} 已合并到 {question['merged_into']}，不能再建版本")
+        base = _current_version_of(question)
+        data = req.json
+
+        qtype = _text(data.get("qtype")) if "qtype" in data else base["qtype"]
+        if qtype not in QTYPES:
+            raise ApiError(400, "bad_qtype", "题型必须是 single、multi、blank、solve 之一")
+        stem = data.get("stem") if "stem" in data else base["stem"]
+        if not isinstance(stem, str) or not stem.strip():
+            raise ApiError(400, "missing_field", "stem 必须是非空文本")
+        if "options" in data and data["options"] is not None and not isinstance(data["options"], list):
+            raise ApiError(400, "bad_field", "options 必须是数组")
+        if "material_refs" in data and data["material_refs"] is not None \
+                and not isinstance(data["material_refs"], list):
+            raise ApiError(400, "bad_field", "material_refs 必须是数组")
+
+        _validate_version_fields(data)
+        ts = db.now()
         next_no = (conn.execute(
             "SELECT MAX(version_no) AS n FROM question_version WHERE question_id = ?",
             (question["id"],)).fetchone()["n"] or 0) + 1
@@ -1184,21 +1229,23 @@ def question_diff(req):
 
 @post("/api/questions/{qid}/merge")
 def question_merge(req):
-    question = _question_or_404(req.params["qid"])
-    into = _text(req.body("into", required=True))
-    if into == question["id"]:
-        raise ApiError(400, "bad_merge", "不能把题目合并到自身")
-    target = _question_or_404(into)
-    if question.get("merged_into"):
-        raise ApiError(409, "already_merged",
-                       f"题目 {question['id']} 已合并到 {question['merged_into']}")
-    if target.get("merged_into"):
-        raise ApiError(409, "target_merged",
-                       f"目标题目 {into} 已合并到 {target['merged_into']}，请直接合并到最终题目")
-    note = req.body("note")
-    ts = db.now()
     with db.transaction() as conn:
-        moved = conn.execute("UPDATE occurrence SET question_id = ? WHERE question_id = ?",
+        question = _question_or_404(req.params["qid"])
+        into = _text(req.body("into", required=True))
+        if into == question["id"]:
+            raise ApiError(400, "bad_merge", "不能把题目合并到自身")
+        target = _question_or_404(into)
+        if question.get("merged_into"):
+            raise ApiError(409, "already_merged",
+                           f"题目 {question['id']} 已合并到 {question['merged_into']}")
+        if target.get("merged_into"):
+            raise ApiError(409, "target_merged",
+                           f"目标题目 {into} 已合并到 {target['merged_into']}，请直接合并到最终题目")
+        note = req.body("note")
+        ts = db.now()
+        prior_occurrences = [dict(row) for row in conn.execute(
+            "SELECT id,question_version_id FROM occurrence WHERE question_id = ?", (question["id"],))]
+        moved = conn.execute("UPDATE occurrence SET question_id = ?, question_version_id = NULL WHERE question_id = ?",
                              (into, question["id"])).rowcount
         tags = conn.execute(
             "SELECT tag_id, role, source, created_at FROM question_tag WHERE question_id = ?",
@@ -1209,6 +1256,17 @@ def question_merge(req):
                 "VALUES(?,?,?,?,?)",
                 (into, row["tag_id"], row["role"], row["source"], row["created_at"]))
         conn.execute("DELETE FROM question_tag WHERE question_id = ?", (question["id"],))
+
+        edges = {}
+        for edge in conn.execute('SELECT from_id,to_id,rel_type FROM relation'):
+            if edge['rel_type'] not in DIRECTED_REL:
+                continue
+            start, end = (into if edge[key] == question['id'] else edge[key]
+                          for key in ('from_id', 'to_id'))
+            if start != end:
+                edges.setdefault(start, []).append(end)
+        if any(_find_path(edges, end, into) for end in edges.get(into, [])):
+            raise ApiError(409, 'relation_cycle', '合并会使题目关系形成环路，请先调整相关关系')
 
         # 关系两侧改挂；先删掉会变成自指的两条，再去重
         conn.execute("DELETE FROM relation WHERE (from_id = ? AND to_id = ?) "
@@ -1231,7 +1289,8 @@ def question_merge(req):
                      (into, f"已合并到 {into}", ts, question["id"]))
         db.audit("merge_question", "question", question["id"],
                  {"into": into, "note": note, "moved_occurrences": moved,
-                  "moved_tags": len(tags), "moved_relations": moved_rel})
+                  "prior_occurrence_versions": prior_occurrences,
+                   "moved_tags": len(tags), "moved_relations": moved_rel})
     return {"ok": True, "merged_into": into, "moved_occurrences": moved,
             "moved_tags": len(tags), "question": _detail(into)}
 
@@ -1382,8 +1441,10 @@ def solution_update(req):
             value = data[field]
             if field == "is_primary":
                 value = 1 if value else 0
-            if field == "order_no" and value is not None:
+            if field == "order_no":
                 value = _as_int(value, "order_no")
+                if value is None:
+                    raise ApiError(400, "bad_field", "order_no 不能为空")
             params.append(value)
     if not sets:
         raise ApiError(400, "no_change", "没有可修改的字段")
@@ -1415,6 +1476,8 @@ def solution_delete(req):
     question = _question_or_404(version["question_id"])
     _assert_editable_version(question, version["id"])
     with db.transaction() as conn:
+        if conn.execute("SELECT 1 FROM collection_item WHERE solution_id = ?", (solution["id"],)).fetchone():
+            raise ApiError(409, "solution_in_use", "该解法仍被题单引用，请先修改相应条目的解法设置")
         conn.execute("DELETE FROM solution_tag WHERE solution_id = ?", (solution["id"],))
         conn.execute("DELETE FROM solution WHERE id = ?", (solution["id"],))
         if solution["is_primary"]:
@@ -1516,10 +1579,14 @@ def tag_create(req):
 @patch("/api/tags/{tid}")
 def tag_update(req):
     tag = _tag_or_404(req.params["tid"])
-    data = req.json
+    data = dict(req.json)
     fields = ("name", "definition", "parent_id", "status", "note")
     if "status" in data and _text(data["status"]) not in ("active", "inactive"):
         raise ApiError(400, "bad_field", "status 只能是 active 或 inactive")
+    if "status" in data:
+        data["status"] = _text(data["status"])
+    if "parent_id" in data:
+        data["parent_id"] = _text(data["parent_id"]) or None
     if "parent_id" in data and data["parent_id"]:
         if data["parent_id"] == tag["id"]:
             raise ApiError(400, "bad_field", "标签不能以自己为父节点")
@@ -1539,6 +1606,8 @@ def tag_update(req):
         raise ApiError(400, "no_change", "没有可修改的字段")
     params.append(tag["id"])
     with db.transaction() as conn:
+        if data.get("status") == "active" and _tag_or_404(tag["id"]).get("merged_into"):
+            raise ApiError(409, "merged", "已合并的标签不能重新启用")
         conn.execute(f"UPDATE tag SET {', '.join(sets)} WHERE id = ?", params)
         db.audit("update_tag", "tag", tag["id"], {f: data[f] for f in fields if f in data})
     return _tag_or_404(tag["id"])
@@ -1546,18 +1615,20 @@ def tag_update(req):
 
 @post("/api/tags/{tid}/merge")
 def tag_merge(req):
-    tag = _tag_or_404(req.params["tid"])
-    into = _text(req.body("into", required=True))
-    if into == tag["id"]:
-        raise ApiError(400, "bad_merge", "不能把标签合并到自身")
-    target = _tag_or_404(into)
-    if tag.get("merged_into"):
-        raise ApiError(409, "already_merged",
-                       f"标签 {tag['id']} 已合并到 {tag['merged_into']}")
-    if target.get("merged_into"):
-        raise ApiError(409, "target_merged",
-                       f"目标标签 {into} 已合并到 {target['merged_into']}")
     with db.transaction() as conn:
+        tag = _tag_or_404(req.params["tid"])
+        into = _text(req.body("into", required=True))
+        if into == tag["id"]:
+            raise ApiError(400, "bad_merge", "不能把标签合并到自身")
+        target = _tag_or_404(into)
+        if tag["dimension"] != target["dimension"]:
+            raise ApiError(400, "bad_merge", "只能合并同一维度的标签")
+        if tag.get("merged_into"):
+            raise ApiError(409, "already_merged",
+                           f"标签 {tag['id']} 已合并到 {tag['merged_into']}")
+        if target.get("merged_into"):
+            raise ApiError(409, "target_merged",
+                           f"目标标签 {into} 已合并到 {target['merged_into']}")
         conn.execute(
             "INSERT OR IGNORE INTO question_tag(question_id, tag_id, role, source, created_at) "
             "SELECT question_id, ?, role, source, created_at FROM question_tag WHERE tag_id = ?",
@@ -1657,32 +1728,32 @@ def relation_create(req):
     if from_id == to_id:
         raise ApiError(400, "bad_relation", "题目关系不能指向自身")
 
-    source = _question_or_404(from_id)
-    target = _question_or_404(to_id)
-    for item in (source, target):
-        if item.get("merged_into"):
-            raise ApiError(409, "merged",
-                           f"题目 {item['id']} 已合并到 {item['merged_into']}，请改在目标题上建关系")
-
-    dup = db.one(
-        "SELECT id FROM relation WHERE ((from_id = ? AND to_id = ?) "
-        "OR (from_id = ? AND to_id = ?)) AND rel_type = ?",
-        (from_id, to_id, to_id, from_id, rel_type))
-    if dup:
-        raise ApiError(409, "duplicate_relation", f"题目之间已有同类关系：{dup['id']}",
-                       {"relation_id": dup["id"]})
-
-    if rel_type in DIRECTED_REL:
-        path = _find_path(_graph(), to_id, from_id)
-        if path:
-            chain = " → ".join([from_id] + path)
-            raise ApiError(409, "relation_cycle", f"该关系会形成环路：{chain}",
-                           {"cycle": chain})
-
-    note = req.body("note")
-    confirmed = 1 if req.body("confirmed") else 0
-    ts = db.now()
     with db.transaction() as conn:
+        source = _question_or_404(from_id)
+        target = _question_or_404(to_id)
+        for item in (source, target):
+            if item.get("merged_into"):
+                raise ApiError(409, "merged",
+                               f"题目 {item['id']} 已合并到 {item['merged_into']}，请改在目标题上建关系")
+
+        dup = db.one(
+            "SELECT id FROM relation WHERE ((from_id = ? AND to_id = ?) "
+            "OR (from_id = ? AND to_id = ?)) AND rel_type = ?",
+            (from_id, to_id, to_id, from_id, rel_type))
+        if dup:
+            raise ApiError(409, "duplicate_relation", f"题目之间已有同类关系：{dup['id']}",
+                           {"relation_id": dup["id"]})
+
+        if rel_type in DIRECTED_REL:
+            path = _find_path(_graph(), to_id, from_id)
+            if path:
+                chain = " → ".join([from_id] + path)
+                raise ApiError(409, "relation_cycle", f"该关系会形成环路：{chain}",
+                               {"cycle": chain})
+
+        note = req.body("note")
+        confirmed = 1 if req.body("confirmed") else 0
+        ts = db.now()
         rid = db.next_id(conn, "REL")
         conn.execute(
             "INSERT INTO relation(id, from_id, to_id, rel_type, note, confirmed, created_at) "
@@ -1825,11 +1896,11 @@ def search_catalog_get(req):
 def question_search(req):
     keyword = _text(req.arg("keyword"))
     qtypes = [q for q in _split_csv(req.arg("qtype")) if q in QTYPES]
-    source_id = _text(req.arg('source_id'))
-    source_category = _text(req.arg('source_category'))
-    source_year = _text(req.arg('source_year'))
-    source_region = _text(req.arg('source_region'))
-    source_grade = _text(req.arg('source_grade'))
+    source_id = ",".join(_split_csv(_text(req.arg('source_id'))))
+    source_category = ",".join(_split_csv(_text(req.arg('source_category'))))
+    source_year = ",".join(_split_csv(_text(req.arg('source_year'))))
+    source_region = ",".join(_split_csv(_text(req.arg('source_region'))))
+    source_grade = ",".join(_split_csv(_text(req.arg('source_grade'))))
     if any(value not in search_catalog.CATEGORIES for value in _split_csv(source_category)):
         raise ApiError(400, 'bad_query', '来源类别无效')
     if any(value not in (*search_catalog.GRADES,'_unknown') for value in _split_csv(source_grade)):
@@ -1867,8 +1938,8 @@ def question_search(req):
         raise ApiError(400, "bad_query", "status 只能是 active、inactive、all")
     audience = req.arg("exclude_audience")
     exclude_days = req.arg("exclude_days", 30, int)
-    if exclude_days < 0:
-        raise ApiError(400, "bad_query", "exclude_days 不能为负")
+    if not 0 <= exclude_days <= 36500:
+        raise ApiError(400, "bad_query", "exclude_days 应为 0 至 36500")
     sort = (req.arg("sort") or "recent").lower()
     if sort not in ("recent", "difficulty", "used"):
         raise ApiError(400, "bad_query", "sort 只能是 recent、difficulty、used")

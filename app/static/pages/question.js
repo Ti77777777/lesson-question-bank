@@ -678,14 +678,18 @@ export default async function mount(root, ctx) {
       </table></div>`;
     };
 
+    let diffRevision = 0;
     const run = async () => {
+      const ticket = ++diffRevision;
       resultEl.innerHTML = loading('正在比较…');
       try {
         const data = await api(`/api/questions/${encodeURIComponent(qid)}/diff`, {
           query: { from: fromSel.value, to: toSel.value },
         });
+        if (ticket !== diffRevision || !resultEl.isConnected) return;
         renderDiff(normalizeDiff(data));
       } catch (err) {
+        if (ticket !== diffRevision || !resultEl.isConnected) return;
         flash(err.message);
         renderDiff(loadedRows(), true);
       }

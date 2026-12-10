@@ -29,7 +29,7 @@ export function openAIEditor({question, kind, scope, onSaved=()=>{}, current=()=
     footer:`<button class="btn" data-close>暂存并关闭</button><button class="btn btn-primary" data-editor-save>${kind==='source'?'保存题面（需重新解答）':'保存候选修订'}</button>`,onClose:()=>{closed=true;}});
   const $=s=>modal.modal.querySelector(s);
   const value=path=>path.split('.').reduce((obj,k)=>obj?.[k],data);
-  const field=(path,label,type='text',choices=null)=>`<label class="field"><span>${esc(label)}</span>${choices?`<select data-path="${path}">${Object.entries(choices).map(([v,t])=>`<option value="${esc(v)}" ${v===String(value(path))?'selected':''}>${esc(t)}</option>`).join('')}</select>`:type==='area'?`<textarea rows="4" data-path="${path}">${esc(value(path)||'')}</textarea>`:`<input data-path="${path}" type="${type}" ${type==='number'?'min="0" max="150" step="0.5"':''} value="${esc(value(path)??'')}">`}</label>`;
+  const field=(path,label,type='text',choices=null)=>`<label class="field"><span>${esc(label)}</span>${choices?`<select data-path="${path}">${Object.entries(choices).map(([v,t])=>`<option value="${esc(v)}" ${v===String(value(path))?'selected':''}>${esc(t)}</option>`).join('')}</select>`:type==='area'?`<textarea rows="4" data-path="${path}">${esc(value(path)||'')}</textarea>`:`<input data-path="${path}" type="${type}" ${type==='number'?'min="0" max="' + (path==='review.time_solve_min'?300:150) + '" step="any"':''} value="${esc(value(path)??'')}">`}</label>`;
   const array=(path,title,fields,limit)=>`<section class="editor-group"><div class="editor-group-head"><h3>${title}</h3>${limit?`<button type="button" class="btn btn-sm" data-array-add="${path}" ${value(path)?.length>=limit?'disabled':''}>添加</button>`:''}</div>${(value(path)||[]).map((row,i)=>`<div class="editor-row"><div class="editor-group-head"><b>${esc(row.key||row.label||i+1)}</b>${limit?`<button type="button" class="btn-link" data-array-remove="${path}" data-index="${i}">移除</button>`:''}</div>${fields.map(([key,label,type,choices])=>field(`${path}.${i}.${key}`,label,type,choices)).join('')}</div>`).join('')}</section>`;
   function render() {
     if(kind==='source'){
@@ -73,7 +73,12 @@ export function openAIEditor({question, kind, scope, onSaved=()=>{}, current=()=
       if(path==='subquestions'){let n=1;while(rows.some(r=>r.key===String(n)))n++;row={key:String(n),text:'',depends_on:[]};}
       if(path==='solve.solutions')row={label:`解法${rows.length+1}`,approach:'',steps:'',conditions:'',teacher_tip:''};
       if(path==='review.tags')row={dimension:'knowledge',name:'',reason:''};rows.push(row);
-    }else rows.splice(Number(remove.dataset.index),1);
+    }else {
+      const [removed] = rows.splice(Number(remove.dataset.index),1);
+      if (path==='subquestions' && removed) {
+        for (const row of rows) row.depends_on = (row.depends_on || []).filter(key => key !== removed.key);
+      }
+    }
     keep();render();
   };
   if(recovered){
@@ -85,7 +90,18 @@ export function openAIEditor({question, kind, scope, onSaved=()=>{}, current=()=
     $('[data-discard]').onclick=()=>{store.clear();$('[data-editor-recovery]').replaceChildren();};
   }
   $('[data-editor-save]').onclick=async()=>{
-    if(!current()||!$('[data-editor-form]').reportValidity())return;
+    if(!current())return;
+    const form = $('[data-editor-form]');
+    const invalid = [...form.elements].find(field => field.validity && !field.validity.valid);
+    if (invalid) {
+      if (invalid.closest('[hidden]')) {
+        const path = invalid.dataset.path;
+        tab = path?.startsWith('review.') ? 'review' : 'solve';
+        render();
+      }
+      form.reportValidity();
+      return;
+    }
     const controls=modal.modal.querySelectorAll('input,select,textarea,button:not([data-close])');controls.forEach(e=>e.disabled=true);
     try{
       const body=kind==='source'?{source:data,base_revision:q.current_revision}:{...data,content_hash:candidate.content_hash};

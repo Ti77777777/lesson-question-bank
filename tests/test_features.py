@@ -219,19 +219,42 @@ class FeatureTest(unittest.TestCase):
             with db.transaction() as conn:conn.execute("UPDATE ai_job SET state='paused' WHERE id=?",(j,))
 
     def test_backup_restores_complete_separate_copy_without_credentials(self):
-        live=db.DB_PATH.read_bytes()
         with full_backup.workspace_temp(ROOT/'build') as tmp,patch.object(db,'ROOT',Path(tmp)):
             r=Path(tmp)
             fixtures={'run.py':'# test runtime','app/server.py':'# server','data/schema.sql':'-- schema','assets/example.png':'figure','sources/raw.pdf':'%PDF','templates/template.tex':'template','releases/RLS1/handout.pdf':'handout','data/private/deepseek.dpapi':'SECRET'}
             for name,text in fixtures.items():p=r/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text)
+            (r/'assets'/'demo').mkdir()
+            (r/'assets'/'demo'/'other.png').write_bytes(b'unrelated')
+            with db.transaction() as conn:
+                asset_id = db.next_id(conn, 'AST')
+                source_id = db.next_id(conn, 'SRC')
+                file_id = db.next_id(conn, 'SF')
+                release_id = db.next_id(conn, 'RLS')
+                conn.execute("INSERT INTO asset(id,kind,filename,rel_path,created_at) VALUES(?,'screenshot','example.png','assets/example.png',?)", (asset_id, db.now()))
+                conn.execute("INSERT INTO source(id,name,kind,created_at) VALUES(?,'备份测试','exam',?)", (source_id, db.now()))
+                conn.execute("INSERT INTO source_file(id,source_id,filename,rel_path,uploaded_at) VALUES(?,?,'raw.pdf','sources/raw.pdf',?)", (file_id, source_id, db.now()))
+                cid = db.next_id(conn, 'COL')
+                conn.execute("INSERT INTO collection(id,title,created_at,updated_at) VALUES(?,'备份测试',?,?)", (cid, db.now(), db.now()))
+                conn.execute("INSERT INTO release(id,collection_id,snapshot,student_path,created_at) VALUES(?,?,'{}','releases/RLS1/handout.pdf',?)", (release_id, cid, db.now()))
             result=full_backup.create();manifest=full_backup.inspect(full_backup.archive(result['id']))
+            self.assertNotIn('assets/demo/other.png',manifest['files'])
             self.assertNotIn('data/private/deepseek.dpapi',manifest['files'])
             self.assertTrue(set(fixtures)-{'data/private/deepseek.dpapi'}<=set(manifest['files']))
             restored=full_backup.restore(result['id']);copy=Path(restored['directory'])
             self.assertTrue(copy.is_relative_to(r));self.assertEqual((copy/'assets/example.png').read_text(),'figure')
             self.assertIn('QBANK_AI_WORKER=0',(copy/'恢复启动.bat').read_text(encoding='utf-8'))
             self.assertNotEqual(copy/'data/qbank.db',db.DB_PATH)
-        self.assertEqual(db.DB_PATH.read_bytes(),live)
+        self.assertEqual(db.scalar('PRAGMA quick_check'),'ok')
+
+    def test_invalid_version_json_and_collection_numbers_do_not_commit(self):
+        body = {'qtype': 'solve', 'stem': '验证错误输入不会改变题库'}
+        for invalid in ({'material_refs': [{}]}, {'subquestions': [None]}, {'teaching': []}):
+            self.call('/api/questions', {**body, **invalid}, status=400)
+        q = self.call('/api/questions', body)['question']['id']
+        self.call(f'/api/questions/{q}/versions', {'subquestions': ['invalid']}, status=400)
+        for invalid in ({'coverage': {'knowledge': 123}}, {'purpose': None}, {'duration_min': 'nan'}):
+            self.call('/api/collections', {'title': '格式校验', **invalid}, status=400)
+        self.call('/api/questions?exclude_days=999999999', status=400)
 
     def test_backup_rejects_tampering_and_unsafe_paths(self):
         with full_backup.workspace_temp(ROOT/'build') as tmp:

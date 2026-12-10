@@ -40,18 +40,19 @@ def _event(conn, cid, status, note, fixed, ts):
 @get('/api/questions/{qid}/corrections')
 def listing(req):
     qid = req.params['qid']
-    question = db.one('SELECT id,short_name,current_version_id FROM question WHERE id=?', (qid,))
-    if question is None:
-        raise ApiError(404, 'not_found', '题目不存在')
-    versions = db.all_('SELECT id,version_no FROM question_version WHERE question_id=? ORDER BY version_no DESC', (qid,))
-    items = db.all_('SELECT c.*,v.version_no,f.version_no AS fixed_version_no FROM question_correction c '
-                    'JOIN question_version v ON v.id=c.version_id '
-                    'LEFT JOIN question_version f ON f.id=c.fixed_version_id '
-                    'WHERE c.question_id=? ORDER BY c.created_at DESC,c.id DESC', (qid,))
-    events = db.all_('SELECT e.*,v.version_no AS fixed_version_no FROM correction_event e '
-                     'JOIN question_correction c ON c.id=e.correction_id '
-                     'LEFT JOIN question_version v ON v.id=e.fixed_version_id '
-                     'WHERE c.question_id=? ORDER BY e.id', (qid,))
+    with db.read_transaction():
+        question = db.one('SELECT id,short_name,current_version_id FROM question WHERE id=?', (qid,))
+        if question is None:
+            raise ApiError(404, 'not_found', '题目不存在')
+        versions = db.all_('SELECT id,version_no FROM question_version WHERE question_id=? ORDER BY version_no DESC', (qid,))
+        items = db.all_('SELECT c.*,v.version_no,f.version_no AS fixed_version_no FROM question_correction c '
+                        'JOIN question_version v ON v.id=c.version_id '
+                        'LEFT JOIN question_version f ON f.id=c.fixed_version_id '
+                        'WHERE c.question_id=? ORDER BY c.created_at DESC,c.id DESC', (qid,))
+        events = db.all_('SELECT e.*,v.version_no AS fixed_version_no FROM correction_event e '
+                         'JOIN question_correction c ON c.id=e.correction_id '
+                         'LEFT JOIN question_version v ON v.id=e.fixed_version_id '
+                         'WHERE c.question_id=? ORDER BY e.id', (qid,))
     by_id = {item['id']: item for item in items}
     for item in items:
         item['events'] = []

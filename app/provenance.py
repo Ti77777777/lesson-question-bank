@@ -33,7 +33,9 @@ def rename_generated_titles(conn, source_id, old_name, new_name):
     """Update generated management titles; preserve teacher-authored short names."""
     changed=0
     for row in conn.execute('SELECT DISTINCT q.id,q.short_name,o.qno FROM question q JOIN occurrence o ON o.question_id=q.id WHERE o.source_id=?',(source_id,)).fetchall():
-        generated=('原卷第'+str(row['qno'])+'题',label(old_name,row['qno']))
+        generated={label(old_name,row['qno'])}
+        if row['qno']:
+            generated.add('原卷第'+str(row['qno'])+'题')
         if row['short_name'] in generated:
             conn.execute('UPDATE question SET short_name=?,updated_at=? WHERE id=?',(label(new_name,row['qno']),db.now(),row['id']))
             changed+=1

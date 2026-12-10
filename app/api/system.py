@@ -35,13 +35,15 @@ def create_full_backup(req):
 def import_full_backup(req):
     if not req._raw or len(req._raw)>512*1024**2:raise ApiError(400,'size','请选择512MB以内的完整备份 ZIP')
     bid='QB-'+uuid.uuid4().hex;path=full_backup.folder()/(bid+'.zip')
+    temporary = path.with_suffix('.tmp')
     try:
-        path.write_bytes(req._raw)
-        manifest=full_backup.inspect(path)
-        with db.transaction():db.audit('import_full_backup','system',bid,{'files':len(manifest['files'])})
-    except Exception:
-        path.unlink(missing_ok=True)
-        raise
+        temporary.write_bytes(req._raw)
+        manifest = full_backup.inspect(temporary)
+        with db.transaction():
+            db.audit('import_full_backup','system',bid,{'files':len(manifest['files'])})
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
     return {'id':bid,'files':len(manifest['files']),'questions':manifest['questions']}
 
 
@@ -87,8 +89,8 @@ def meta(req):
 @post("/api/backup")
 def backup(req):
     target = db.backup()
-    db.audit("backup", "system", None, {"file": db.rel_to_root(target)})
-    db.db().commit()
+    with db.transaction():
+        db.audit("backup", "system", None, {"file": db.rel_to_root(target)})
     token=secrets.token_urlsafe(24)
     _BACKUP_DOWNLOADS[token]=(target,time.monotonic()+600)
     for old,(_,expires) in list(_BACKUP_DOWNLOADS.items()):

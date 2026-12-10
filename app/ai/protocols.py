@@ -57,11 +57,13 @@ def usage(response, protocol):
     if any(type(v) is not int or v < 0 for v in values): return None
     if protocol == 'gemini':
         extra = source.get('thoughtsTokenCount', 0)
+        if extra is None: extra = 0
         if type(extra) is not int or extra < 0: return None
         values[1] += extra
     if protocol == 'anthropic':
         for k in ('cache_read_input_tokens', 'cache_creation_input_tokens'):
             extra = source.get(k, 0)
+            if extra is None: extra = 0
             if type(extra) is not int or extra < 0: return None
             values[0] += extra
     return {'prompt_tokens': values[0], 'completion_tokens': values[1], 'original': source}
@@ -93,5 +95,6 @@ def output(response, protocol):
         raw = ''.join(b.get('text', '') for b in item.get('content', {}).get('parts', []) if isinstance(b, dict) and not b.get('thought'))
         truncated = item.get('finishReason') == 'MAX_TOKENS'
     else: raise ValueError()
+    if truncated: return raw if isinstance(raw, str) else '', True
     if not isinstance(raw, str) or not raw.strip(): raise ValueError()
     return raw, truncated

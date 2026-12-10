@@ -1,7 +1,23 @@
 """Conservative repairs inside delimited mathematics; never rewrite prose."""
 import re
 
-SPANS = re.compile(r'(?<!\\)(?:\$(?!\$)([^$\n]+)\$|\$\$([\s\S]+?)\$\$|\\\(([\s\S]+?)\\\)|\\\[([\s\S]+?)\\\])')
+# Consume escaped characters as a pair outside formulas, so an even run
+# of backslashes does not hide a following math delimiter.
+_TOKEN = re.compile(
+    r'\\\[((?:\\(?!\]).|[^\\])*?)\\\]'
+    r'|\\\(((?:\\(?!\)).|[^\\])*?)\\\)'
+    r'|\$\$((?:\\.|(?!\$\$)[^\\])*?)\$\$'
+    r'|\$(?!\$)((?:\\[^\n]|[^$\\\n])+?)\$|\\.', re.S)
+
+
+def math_spans(value):
+    """Yield (start, end, body_start, body_end, display) for complete formulas."""
+    for match in _TOKEN.finditer(value):
+        group = match.lastindex
+        if group is not None:
+            yield match.start(), match.end(), *match.span(group), group in (1, 3)
+
+
 TEXT = re.compile(r'\\(?:text(?:normal|rm|bf|it)?|textrm|textbf|textit|operatorname)\s*\{')
 PRIMES = re.compile(r'(?<![A-Za-z\\^])([A-Za-z\u0370-\u03ff]|\\(?:alpha|beta|gamma|delta|theta|phi|varphi|psi|omega))\s*((?:(?:\\prime\b|[′″])\s*)+)')
 
@@ -9,7 +25,10 @@ PRIMES = re.compile(r'(?<![A-Za-z\\^])([A-Za-z\u0370-\u03ff]|\\(?:alpha|beta|gam
 def _symbols(value):
     def derivative(match):
         count = len(re.findall(r'\\prime\b|′', match[2])) + match[2].count('″') * 2
-        return match[1] + '^{' + r'\prime' * count + '}'
+        primes = r'\prime' * count
+        if value[match.end():].startswith('^'):
+            return '{' + match[1] + '^{' + primes + '}}'
+        return match[1] + '^{' + primes + '}'
     return PRIMES.sub(derivative, value.translate(str.maketrans('−－＋＝＜＞', '--+=<>')))
 
 
@@ -29,8 +48,10 @@ def normalise_math_body(value):
 
 
 def normalise_math_notation(value):
-    def segment(match):
-        group=next(i for i in range(1,5) if match[i] is not None)
-        a,b=match.start(group)-match.start(),match.end(group)-match.start()
-        return match[0][:a]+normalise_math_body(match[group])+match[0][b:]
-    return SPANS.sub(segment,value)
+    parts = []
+    offset = 0
+    for _, _, start, end, _ in math_spans(value):
+        parts.extend((value[offset:start], normalise_math_body(value[start:end])))
+        offset = end
+    parts.append(value[offset:])
+    return ''.join(parts)

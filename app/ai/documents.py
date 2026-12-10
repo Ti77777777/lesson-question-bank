@@ -5,6 +5,7 @@ import sys
 import hashlib
 import uuid
 import math
+import threading
 from pathlib import Path
 from app import db
 
@@ -59,14 +60,26 @@ def _save_manifest(path,result):
         temporary.replace(path)
     finally:temporary.unlink(missing_ok=True)
 
+_DOCUMENT_LOCKS = [threading.Lock() for _ in range(32)]
+
+
 def prepare(file_id):
+    with _DOCUMENT_LOCKS[hash(file_id) % len(_DOCUMENT_LOCKS)]:
+        return _prepare(file_id)
+
+
+def _prepare(file_id):
     row=db.one('SELECT * FROM source_file WHERE id=?',(file_id,))
     if not row:raise ValueError('原文件不存在')
     source=db.abs_path(row['rel_path']).resolve()
     if not source.is_relative_to(db.ROOT.resolve()):raise ValueError('来源路径超出项目')
     directory=db.store_dir('build')/'_ai'/'documents'/file_id
     cached=directory/'manifest.json'
-    sha=hashlib.sha256(source.read_bytes()).hexdigest()
+    digest = hashlib.sha256()
+    with source.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    sha = digest.hexdigest()
     result=None
     if cached.exists():
         try:

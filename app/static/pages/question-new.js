@@ -411,6 +411,10 @@ export default async function mount(root, ctx) {
   // ------------------------------------------------------------ 题型切换
 
   function syncQtype() {
+    if (qtype === 'single' && answerKeys.size > 1) {
+      answerKeys = new Set([[...answerKeys].at(-1)]);
+      renderOptions();
+    }
     const choice = qtype === 'single' || qtype === 'multi';
     const hasSub = qtype === 'blank' || qtype === 'solve';
     $('#sec-options', root).classList.toggle('hidden', !choice);
@@ -485,9 +489,15 @@ export default async function mount(root, ctx) {
     if (keyBtn) {
       const key = keyBtn.dataset.answerKey;
       if (answerKeys.has(key)) answerKeys.delete(key);
-      else answerKeys.add(key);
-      keyBtn.classList.toggle('on', answerKeys.has(key));
-      keyBtn.setAttribute('aria-pressed', String(answerKeys.has(key)));
+      else {
+        if (qtype === 'single') answerKeys.clear();
+        answerKeys.add(key);
+      }
+      root.querySelectorAll('[data-answer-key]').forEach(button => {
+        const active = answerKeys.has(button.dataset.answerKey);
+        button.classList.toggle('on', active);
+        button.setAttribute('aria-pressed', String(active));
+      });
       return;
     }
     if (event.target.closest('[data-add-subq]')) {
@@ -772,6 +782,7 @@ export default async function mount(root, ctx) {
       const d=previousDraft.data;qtype=d.qtype;answerKeys=new Set(d.answerKeys);tags=d.tags;options=d.options;subquestions=d.subquestions;solutions=d.solutions;occurrences=d.occurrences;
       for(const el of form.querySelectorAll('[name]'))if(Object.hasOwn(d.fields,el.name)){if(el.type==='checkbox')el.checked=Boolean(d.fields[el.name]);else el.value=d.fields[el.name];}
       renderOptions();renderSubquestions();renderSolutions();renderOccurrences();renderTags();syncQtype();removeActions();keepDraft();updateFolds();
+       for (const area of form.querySelectorAll("textarea[data-math-enhanced]")) area.dispatchEvent(new Event("input"));
     };
     draftBar.querySelector('[data-discard-draft]').onclick=()=>{draft.clear();removeActions();draftBar.querySelector('[data-draft-status]').textContent='旧草稿已丢弃，可继续录入。';};
   }

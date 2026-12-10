@@ -739,9 +739,9 @@ export default async function mount(root, ctx) {
     if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
     const tag = (event.target.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea' || event.target.isContentEditable) return;
-    if (event.key === 'z' && !event.shiftKey) {
+    if (event.key.toLowerCase() === 'z' && !event.shiftKey) {
       event.preventDefault(); step('undo');
-    } else if ((event.key === 'z' && event.shiftKey) || event.key === 'y') {
+    } else if ((event.key.toLowerCase() === 'z' && event.shiftKey) || event.key.toLowerCase() === 'y') {
       event.preventDefault(); step('redo');
     }
   }

@@ -53,6 +53,7 @@ export function openAddToCollection(ids, { onDone } = {}) {
       const result = body.querySelector('#add-collection-result');
       const submit = foot.querySelector('#add-collection-submit');
       let revision = '';
+      let sectionRequest = 0;
 
       (async () => {
         try {
@@ -64,7 +65,6 @@ export function openAddToCollection(ids, { onDone } = {}) {
           target.innerHTML = list.map((c) =>
             `<option value="${esc(c.id)}">${esc(c.title || c.id)}（${c.item_count ?? '—'} 题）</option>`).join('');
           target.disabled = false;
-          submit.disabled = false;
           await refreshSections(target.value);
         } catch (err) {
           hint.textContent = '读取题单失败：' + (err.message || err);
@@ -72,20 +72,25 @@ export function openAddToCollection(ids, { onDone } = {}) {
       })();
 
       async function refreshSections(cid) {
+        const ticket = ++sectionRequest;
+        submit.disabled = section.disabled = true;
+        revision = '';
         section.innerHTML = '<option value="">不分节（追加到末尾）</option>';
         if (!cid) return;
         try {
           const detail = await api(`/api/collections/${encodeURIComponent(cid)}`);
+          if (ticket !== sectionRequest || !section.isConnected) return;
           revision = detail.revision || '';
           const sections = detail.sections || [];
           section.innerHTML = '<option value="">不分节（追加到末尾）</option>'
             + sections.map((s) => `<option value="${esc(s.id)}">${esc(s.title || s.id)}</option>`).join('');
-          section.disabled = false;
+          section.disabled = submit.disabled = false;
           const existing = new Set((detail.items || []).map((i) => i.question_id));
           const overlap = questions.filter((q) => existing.has(q)).length;
           hint.textContent = `${sections.length} 个分节`
             + (overlap ? `；其中 ${overlap} 道已在这份题单里，将按重复处理` : '');
         } catch (err) {
+          if (ticket !== sectionRequest || !section.isConnected) return;
           hint.textContent = '读取分节失败：' + (err.message || err);
         }
       }

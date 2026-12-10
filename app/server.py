@@ -153,9 +153,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get('Sec-Fetch-Site') == 'cross-site':
                 return self._send(*json_response({'error':{'code':'origin','message':'拒绝跨站写入请求'}},403))
 
-        if path.startswith("/files/"):
-            if self.command not in ('GET', 'HEAD'):
-                return self._send(*json_response({'error':{'code':'method','message':'附件仅支持读取'}},405))
+        if path.startswith("/files/") and self.command in ("GET", "HEAD"):
             return self._serve_file(path[len("/files/"):])
 
         if self.command in ("GET", "HEAD") and not path.startswith("/api/"):
@@ -179,6 +177,9 @@ class Handler(BaseHTTPRequestHandler):
         if len(raw) != length:
             self.close_connection = True
             return self._send(*json_response({'error':{'code':'bad_body','message':'请求内容未完整传输'}},400))
+
+        if path.startswith("/files/"):
+            return self._send(*json_response({"error": {"code": "method", "message": "附件仅支持读取"}}, 405))
 
         for method, regex, fn, _pattern in ROUTES:
             if method != self.command:

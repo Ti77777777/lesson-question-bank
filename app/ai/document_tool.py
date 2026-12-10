@@ -1,5 +1,7 @@
 """Run with bundled Python for PDF/Pillow dependencies; JSON input/output only."""
 import hashlib
+import math
+import uuid
 import json
 import sys
 import re
@@ -25,6 +27,15 @@ def layout_metadata(source):
         return {'layout_version':LAYOUT_VERSION,'pages':[
             {'page':i+1,'number_boxes':number_boxes(p,p.extract_words() or [])} for i,p in enumerate(pdf.pages)]}
 
+def save_png(image, target):
+    temporary = target.with_name(target.name + "." + uuid.uuid4().hex + ".tmp")
+    try:
+        image.save(temporary, format="PNG")
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def prepare(source, directory):
     from PIL import Image, ImageOps
     directory.mkdir(parents=True, exist_ok=True)
@@ -40,7 +51,7 @@ def prepare(source, directory):
                 width,height=page.get_size()
                 if width*height*(200/72)**2>60_000_000:raise ValueError('PDF页面尺寸过大，请缩小页面后上传')
                 bitmap=page.render(scale=200/72); im=bitmap.to_pil().convert('RGB')
-                path=directory/f'page-{index+1:03d}.png'; im.save(path)
+                path=directory/f'page-{index+1:03d}.png'; save_png(im, path)
                 p=texts.pages[index]
                 words=p.extract_words() or []
                 pages.append({'page':index+1,'path':str(path),'width':im.width,'height':im.height,
@@ -52,7 +63,7 @@ def prepare(source, directory):
         with Image.open(source) as opened:
             if opened.width*opened.height>60_000_000: raise ValueError('图片像素过大')
             im=ImageOps.exif_transpose(opened).convert('RGB')
-            path=directory/'page-001.png'; im.save(path)
+            path=directory/'page-001.png'; save_png(im, path)
             pages=[{'page':1,'path':str(path),'width':im.width,'height':im.height,'text':'','words':[]}]
     return {'pages':pages,'sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'layout_version':LAYOUT_VERSION}
 
@@ -61,7 +72,9 @@ def crop(source, target, box):
     x0,y0,x1,y1=map(float,box)
     if not (0<=x0<x1<=1 and 0<=y0<y1<=1):raise ValueError('裁图坐标无效')
     with Image.open(source) as im:
-        im.crop((int(x0*im.width),int(y0*im.height),int(x1*im.width),int(y1*im.height))).save(target)
+        pixels = (math.floor(x0 * im.width), math.floor(y0 * im.height),
+                  math.ceil(x1 * im.width), math.ceil(y1 * im.height))
+        save_png(im.crop(pixels), target)
     return {'path':str(target)}
 
 if __name__=='__main__':

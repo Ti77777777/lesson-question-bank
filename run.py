@@ -33,11 +33,9 @@ def main() -> None:
         env.pop("DEEPSEEK_API_KEY",None)
         subprocess.run([sys.executable,str(ROOT/"data/seed.py"),"--database",os.environ["QBANK_DB"]],cwd=ROOT,env=env,check=True)
 
-    from http.server import ThreadingHTTPServer
-
+    from app import db as database
     from app.server import Handler, create_app, LocalHTTPServer
 
-    database = create_app()
     url = f"http://127.0.0.1:{port}/"
     try:
         httpd = LocalHTTPServer(("127.0.0.1", port), Handler)
@@ -56,6 +54,11 @@ def main() -> None:
             import webbrowser
             webbrowser.open(url+'#/ai' if '--ai' in args else url)
         return
+    try:
+        database = create_app()
+    except Exception:
+        httpd.server_close()
+        raise
     print(f"题库系统已启动：{url}")
     print(f"数据库：{database.DB_PATH}")
     print("按 Ctrl+C 停止。")

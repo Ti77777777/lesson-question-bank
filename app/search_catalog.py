@@ -19,8 +19,7 @@ def exam_category(source):
     explicit=source.get('exam_type')
     if explicit in EXAM_CATEGORIES:return explicit
     name=source.get('name') or ''
-    evidence=name+' '+(source.get('note') or '')
-    if '高考真题' in evidence or re.search(r'高考.*真题',name):return 'gaokao'
+    if '高考真题' in name or re.search(r'高考.*真题',name):return 'gaokao'
     for pattern,category in [
         (r'竞赛|联赛|奥林匹克|奥赛','competition'),
         (r'开学|入学|分班','opening'),
@@ -28,6 +27,9 @@ def exam_category(source):
         (r'模拟|[一二三四五]模|高考适应性|(?:高三|高中毕业班|毕业年级).*?(?:摸底|联考|质量检测|适应性)','mock'),
         (r'阶段|单元测试','stage')]:
         if re.search(pattern,name):return category
+    # Older imports use an explicit source-directory marker without a category field.
+    if re.search(r'(?:^|[；;\n])\s*来源目录[：:][^；;\n]*高考真题(?:-tex)?(?:[\\/]|$|[；;])', source.get('note') or ''):
+        return 'gaokao'
     return 'exam'
 
 
@@ -63,10 +65,12 @@ def sources():
 
 
 def matches(source, category='', year='', region='', source_id='', grade=''):
-    return all(
-        not wanted or (source[field] or '_unknown') in {v.strip() for v in wanted.split(',') if v.strip()}
-        for field, wanted in [('category', category), ('year', year), ('region', region), ('grade',grade), ('id',source_id)]
-    )
+    for field, wanted in [('category', category), ('year', year), ('region', region),
+                          ('grade', grade), ('id', source_id)]:
+        values = {v.strip() for v in wanted.split(',') if v.strip()}
+        if values and (source[field] or '_unknown') not in values:
+            return False
+    return True
 
 
 def catalog():

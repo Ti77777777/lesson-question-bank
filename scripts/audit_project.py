@@ -126,9 +126,16 @@ def main() -> None:
     parser.add_argument('--plan', type=Path, default=ROOT/'data/catalog_plan.json', help='内容建设目录')
     args = parser.parse_args()
     paths = [Path(p) for p in args.db] if args.db else [ROOT/'data/qbank.db', ROOT/'data/demo.db']
+    missing = [p for p in paths if not p.is_file()]
+    if args.db and missing:
+        parser.error("数据库不存在：" + "、".join(str(p) for p in missing))
+    paths = [p for p in paths if p.is_file()]
+    if not paths:
+        parser.error("未找到可检查的题库。请用 --db 指定现有数据库。")
     plan = json.loads(args.plan.read_text(encoding='utf-8')) if args.plan.is_file() else {}
     result = {'checked_at': datetime.now(timezone(timedelta(hours=8))).isoformat(timespec='seconds'),
               'read_only': True, 'plan_version': plan.get('version'),
+              'missing_databases': [str(p) for p in missing],
               'databases': [inspect_database(p, plan) for p in paths]}
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

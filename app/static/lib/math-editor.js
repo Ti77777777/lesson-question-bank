@@ -7,7 +7,7 @@
  * - 插入片段只改选区，不重排其他字符；
  * - 预览失败保留原文并提示，不阻止保存。
  */
-import { richToHtml, upgradeMath } from './math.js';
+import { richToHtml, loadKatex } from './math.js';
 import { esc } from './dom.js';
 
 /** ${} 表示插入后光标位置；没有 ${} 则光标落在末尾。 */
@@ -124,12 +124,15 @@ export function enhanceMathFields(root, selectors) {
     wrap.appendChild(preview);
 
     let timer = null;
-    const render = () => {
+    let revision = 0;
+    const render = async () => {
+      const ticket = ++revision;
       const raw = area.value.trim();
       if (!raw) { preview.hidden = true; return; }
+      await loadKatex();
+      if (ticket !== revision || raw !== area.value.trim()) return;
       preview.hidden = false;
-      preview.innerHTML = `<div class="math-preview-body" data-rich>${richToHtml(raw)}</div>`;
-      upgradeMath(preview);
+      preview.innerHTML = `<div class="math-preview-body">${richToHtml(raw)}</div>`;
       const failed = preview.querySelector('.katex-error');
       preview.classList.toggle('has-error', Boolean(failed));
       if (failed) {

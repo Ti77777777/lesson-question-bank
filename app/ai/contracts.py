@@ -14,16 +14,16 @@ ALLOWED.update(('dots','tag'))
 ALLOWED.update('overrightarrow overleftarrow overleftrightarrow underrightarrow underleftarrow underleftrightarrow xrightarrow xleftarrow boxed mathfrak nleq ngeq nless ngtr square blacksquare diamond lozenge checkmark'.split())
 
 CJK_MATH_PUNCT='、，。；：？！（）【】「」『』《》'
-MATH_SEGMENT_PATTERN=r'(?<!\\)\\\[(.+?)(?<!\\)\\\]|(?<!\\)\$\$(.+?)(?<!\\)\$\$|(?<!\\)\$((?:\\.|[^\$\\])*?)(?<!\\)\$'
 
 def fail(message):
     raise ProviderError('contract_invalid', message)
 
 def math_segments(value):
     """Yield (body, display) for $…$, $$…$$ and \\[…\\]."""
-    for match in re.finditer(MATH_SEGMENT_PATTERN,value,re.S):
-        body=match.group(1) or match.group(2) or match.group(3) or ''
-        yield body,bool(match.group(1) or match.group(2))
+    from app.math_notation import math_spans
+    for _, _, start, end, display in math_spans(value):
+        yield value[start:end], display
+
 
 def dollars_balanced(value):
     r"""成对的 $ 才能被网页与 LaTeX 一致地解析；\$ 视为转义，不参与配对。"""
@@ -41,41 +41,61 @@ def dollars_balanced(value):
 
 def normalise_math_punctuation(value):
     """Preserve punctuation as text in math mode, without changing its meaning."""
-    def segment(match):
-        group=next(i for i in (1,2,3) if match.group(i) is not None)
-        body=match.group(group)
-        # Do not wrap punctuation already protected by a text command again.
-        parts=re.split(r'(\\(?:text|textrm|textbf|textit|operatorname)\{[^{}]*\})',body)
-        for i in range(0,len(parts),2):
-            parts[i]=re.sub('['+re.escape(CJK_MATH_PUNCT)+']+',lambda m:r'\text{'+m[0]+'}',parts[i])
-        start=match.start(group)-match.start();end=match.end(group)-match.start()
-        return match[0][:start]+''.join(parts)+match[0][end:]
-    return re.sub(MATH_SEGMENT_PATTERN,segment,value,flags=re.S)
+    from app.math_notation import math_spans
+    output, offset = [], 0
+    for _, _, start, end, _ in math_spans(value):
+        parts = re.split(r'(\\(?:text|textrm|textbf|textit|operatorname)\{[^{}]*\})', value[start:end])
+        for i in range(0, len(parts), 2):
+            parts[i] = re.sub('[' + re.escape(CJK_MATH_PUNCT) + ']+',
+                              lambda m: r'\text{' + m[0] + '}', parts[i])
+        output.extend((value[offset:start], ''.join(parts)))
+        offset = end
+    output.append(value[offset:])
+    return ''.join(output)
+
 
 def math_issues(value):
     """排版问题：公式内再套 $…$、数学模式里夹中文标点。两者都会让 xelatex 报错或缺字。"""
     for body,display in math_segments(value):
-        if re.search(r'(?<!\\)\$',body):
+        if any(m[0] == '$' for m in re.finditer(r'\\.|[$]', body, re.S)):
             yield r'公式里嵌套了 $…$，应删去内部定界符或改用\[…\]'
         visible=re.sub(r'\\(?:text|textrm|textbf|textit|operatorname)\{[^{}]*\}','',body)
         bad=''.join(sorted({c for c in visible if c in CJK_MATH_PUNCT}))
         if bad:yield '数学模式里出现中文标点 '+bad+'，应放进 \\text{} 或移到公式外'
 
+IMAGE_COMMAND = re.compile(r'\\qbankimage(?![A-Za-z])\s*(?:\[([^\]]*)\]\s*)?\{([^{}]+)\}')
+_IMAGE_PATH = re.compile(r'assets/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp|pdf)', re.I)
+_IMAGE_OPTION = re.compile(r'\s*(?:scale\s*=\s*(?:\d+(?:\.\d*)?|\.\d+)|(?:width|height)\s*=\s*(?:\d+(?:\.\d*)?|\.\d+)\s*(?:cm|mm|pt|in|\\linewidth|\\textwidth)|keepaspectratio)\s*')
+
+
+def validate_tex_commands(value, name, extra_commands=(), extra_environments=()):
+    """Shared allowlist for untrusted math and teaching fragments."""
+    if FORBIDDEN.search(value) or '^^' in value or any(ord(c) < 32 and c not in '\r\n\t' for c in value):
+        fail('内容包含不允许的 TeX 指令：' + name)
+    commands = list(re.finditer(r'\\([A-Za-z]+|[^A-Za-z])', value))
+    for token in commands:
+        command = token.group(1)
+        if command in ('begin', 'end'):
+            environment = re.match(r'\s*\{([^{}]+)\}', value[token.end():])
+            if not environment or environment[1] not in ENVIRONMENTS and environment[1] not in extra_environments:
+                fail('内容包含不允许的 TeX 环境：' + name)
+        elif command == 'qbankimage':
+            image = IMAGE_COMMAND.match(value, token.start())
+            if not image or not _IMAGE_PATH.fullmatch(image[2]):
+                fail('题图路径无效：' + name)
+            if image[1] and any(not _IMAGE_OPTION.fullmatch(option) for option in image[1].split(',')):
+                fail('题图参数无效：' + name)
+        elif command not in ALLOWED and command not in ('linewidth', 'textwidth') and command not in extra_commands and command not in (
+                '\\', '{', '}', '[', ']', '(', ')', ',', ';', ':', '!', ' ', '%', '_', '$', '#', '&', '|'):
+            fail('内容包含未支持的 TeX 命令：' + command)
+
+
 def text(value, name, required=False):
     if not isinstance(value, str) or len(value) > 100000 or (required and not value.strip()):
         fail('AI 字段不符合要求：' + name)
-    if FORBIDDEN.search(value) or '^^' in value or '\x00' in value:
-        fail('AI 结果包含不允许的 TeX 指令：' + name)
-    for command in re.findall(r'\\([A-Za-z]+|[^A-Za-z])',value):
-        if command not in ALLOWED and command not in ('\\','{','}','[',']','(',')',',',';',':','!',' ','%','_','$','#','&','|'):
-            fail('AI 结果包含未支持的 TeX 命令：'+command)
-    for environment in re.findall(r'\\(?:begin|end)\{([^}]+)\}',value):
-        if environment not in ENVIRONMENTS:fail('AI 结果包含不允许的 TeX 环境')
+    validate_tex_commands(value, name)
     for issue in math_issues(value):fail('AI 结果排版有问题：'+issue+'（'+name+'）')
     if not dollars_balanced(value):fail('AI 结果的 $ 不成对，网页与 PDF 会显示源码（'+name+'）')
-    for path in re.findall(r'\\qbankimage\{([^}]+)\}',value):
-        if not re.fullmatch(r'assets/[A-Za-z0-9_./-]+\.(?:png|jpg|jpeg|webp|pdf)',path,re.I) or '..' in path.split('/'):
-            fail('AI题图路径无效')
     return value
 
 def box(value):
@@ -120,15 +140,16 @@ def question(q):
         subkeys.append(k)
         for dep in items(s.get('depends_on',[]),'depends_on',20):
             if not isinstance(dep,str) or dep==k:fail('小问依赖无效')
-    for s in q.get('subquestions',[]):
-        if any(d not in subkeys for d in s.get('depends_on',[])):fail('小问依赖不存在')
+    if not q.get('continuation'):
+        for s in q.get('subquestions',[]):
+            if any(d not in subkeys for d in s.get('depends_on',[])):fail('小问依赖不存在')
     dependencies={s['key']:s.get('depends_on',[]) for s in q.get('subquestions',[])}
     visiting=set();visited=set()
     def visit(key):
         if key in visiting:fail('小问依赖存在循环')
         if key in visited:return
         visiting.add(key)
-        for dependency in dependencies[key]:visit(dependency)
+        for dependency in dependencies.get(key, []):visit(dependency)
         visiting.remove(key);visited.add(key)
     for key in subkeys:visit(key)
     if not q.get('continuation') and not q.get('stem','').strip():

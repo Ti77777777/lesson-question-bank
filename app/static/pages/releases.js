@@ -175,13 +175,13 @@ export default async function mount(root, ctx) {
         </div>
       `;
       modal.foot.querySelector('[data-rebuild]').addEventListener('click', async (event) => {
+        const btn = event.currentTarget;
         const ok = await confirmDialog({
           title: '用原快照重导',
           message: '重导使用当时的题单快照与题目版本，不读取题目最新版。适合修复编译环境问题；内容修订请回题单重新生成。',
           confirmText: '重导',
         });
-        if (!ok) return;
-        const btn = event.currentTarget;
+        if (!ok || !btn.isConnected || btn.disabled) return;
         btn.disabled = true;
         btn.textContent = '重导中…';
         try {

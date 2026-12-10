@@ -42,6 +42,21 @@ class LayoutTest(unittest.TestCase):
         item = teaching.item_create(req({'cid': self.cid}, {'question_id': self.qid, 'space_mm': 15}))
         self.iid = item['item']['id']
 
+    def test_inline_asset_rewrites_to_packaged_name_and_keeps_optional_prefix(self):
+        snap = build.make_snapshot(self.cid)
+        entry = next(iter(snap['question_versions'].values()))
+        path = 'assets/ai/example/question/figure.png'
+        entry['assets'] = [{'id': 'AST000001', 'rel_path': path}]
+        entry['version'].update(stem=r'[0,1) 如图 \qbankimage[scale=.5]{'+path+'}',
+                                teaching={'asset_placement':'inline'})
+        out = exbook.render_body(snap, snap['options'], 'student', {'AST000001'})
+        self.assertIn(r'\qitem\relax [0,1)', out)
+        self.assertIn(r'\qbankimage[scale=.5]{assets/AST000001.png}', out)
+        self.assertNotIn(path, out)
+        self.assertIn('题图缺失', exbook.render_body(snap,snap['options'],'student',set()))
+        self.assertEqual(build._leak_check(snap, '\n'.join((
+            out, 'PRIVATE_' + '{ANALYSIS}')))[0], 'leaked')
+
     def test_saved_layout_drives_snapshot_and_student_export(self):
         cfg = {'options': {'cover': False, 'title': '新标题', 'options_layout': 'vertical'}, 'items': {self.iid: {'space_mm': 45, 'page_break_before': True, 'keep_together': True}}}
         api_layout.save(req({'cid': self.cid}, cfg))

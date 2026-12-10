@@ -58,6 +58,12 @@ export function consumePendingFlash() {
   }
 }
 
+const modalClosers = new Map();
+
+export function closeModals() {
+  [...modalClosers.values()].reverse().forEach(close => close());
+}
+
 export function openModal({
   title,
   body = '',
@@ -89,6 +95,7 @@ export function openModal({
   const close = () => {
     if (closed) return;
     closed = true;
+    modalClosers.delete(mask);
     mask.remove();
     document.removeEventListener('keydown', onKey);
     if (!root.querySelector('.modal-mask')) document.body.classList.remove('modal-open');
@@ -115,6 +122,7 @@ export function openModal({
   });
   document.addEventListener('keydown', onKey);
   document.body.classList.add('modal-open');
+  modalClosers.set(mask, close);
   root.appendChild(mask);
 
   if (onMount) onMount({ mask, modal, body: bodyEl, foot: footEl, close });

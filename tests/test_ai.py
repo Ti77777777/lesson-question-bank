@@ -124,14 +124,29 @@ class AITest(unittest.TestCase):
         bad=copy.deepcopy(REVIEW);bad['difficulty']['calc']=6
         with self.assertRaises(provider.ProviderError):contracts.reviewed(bad)
 
+    def test_image_command_validation_accepts_spacing_and_resize(self):
+        for tex in (r'\qbankimage {assets/ai/job/sample.png}',
+                    r'\qbankimage[width=.7\linewidth]{assets/sample.png}'):
+            self.assertEqual(contracts.text(tex, 'stem'), tex)
+        for tex in (r'\qbankimage[unknown=1]{assets/sample.png}',
+                    r'\qbankimage {unregistered/sample.png}',
+                    r'\begin {unsupported}x\end {unsupported}'):
+            with self.assertRaises(provider.ProviderError):
+                contracts.text(tex, 'stem')
+
     def test_05_cost_reservation_cache_and_pause(self):
         _,j,_,_=self.question_job()
+        with db.transaction() as conn:
+            conn.execute("UPDATE ai_job SET state='running' WHERE id=?", (j,))
         response={'model':'test','choices':[{'finish_reason':'stop','message':{'content':'{"ok":true}'}}],'usage':{'prompt_tokens':100,'completion_tokens':100}}
         with patch.object(provider,'_request',return_value=response) as request:
             result=provider.call(j,None,'test','system','JSON',max_tokens=100)
             self.assertTrue(result['ok'])
             provider.call(j,None,'test','system','JSON',max_tokens=100)
             self.assertEqual(request.call_count,1)
+            provider.invalidate_response(j, 'test')
+            provider.call(j,None,'test','system','JSON',max_tokens=100)
+            self.assertEqual(request.call_count,2)
         with db.transaction() as conn:conn.execute('UPDATE ai_batch SET max_cost_micro=1001 WHERE id=(SELECT batch_id FROM ai_job WHERE id=?)',(j,))
         with self.assertRaises(provider.BudgetPause):provider.call(j,None,'test2','system','different JSON',max_tokens=100)
         self.call('/api/ai/jobs/'+j+'/control',{'action':'pause'})
@@ -277,11 +292,16 @@ class AITest(unittest.TestCase):
         qid=detail['questions'][0]['id']
         response={'choices':[{'finish_reason':'stop','message':{'content':'{"ok":true}'}}],
                   'usage':{'prompt_tokens':2,'completion_tokens':3}}
+        with db.transaction() as conn:
+            conn.execute("UPDATE ai_job SET state='running' WHERE id=?", (jid,))
         with patch.object(provider,'_request',return_value=response) as request:
             provider.call(jid,qid,'cache-test','system','same prompt',max_tokens=100)
             provider.call(jid,qid,'cache-test','system','same prompt',max_tokens=100)
             self.assertEqual(request.call_count,1)
+            self.call('/api/ai/jobs/'+jid+'/control',{'action':'pause'})
             self.call('/api/ai/questions/'+qid+'/retry',{})
+            with db.transaction() as conn:
+                conn.execute("UPDATE ai_job SET state='running' WHERE id=?", (jid,))
             provider.call(jid,qid,'cache-test','system','same prompt',max_tokens=100)
             provider.call(jid,qid,'cache-test','system','same prompt',max_tokens=100)
             self.assertEqual(request.call_count,2)
