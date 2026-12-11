@@ -57,6 +57,41 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(build._leak_check(snap, '\n'.join((
             out, 'PRIVATE_' + '{ANALYSIS}')))[0], 'leaked')
 
+    def test_section_intro_can_use_its_own_registered_figure(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory(dir=ROOT/'build') as directory:
+            with patch.object(db, 'ROOT', Path(directory)):
+                image = Path(directory)/'assets'/'本地.测试'/'示意图.png'
+                image.parent.mkdir(parents=True)
+                image.write_bytes(b'figure fixture')
+                with db.transaction() as conn:
+                    aid = db.next_id(conn, 'AST')
+                    rel = db.rel_to_root(image)
+                    conn.execute("INSERT INTO asset(id,kind,filename,rel_path,created_at) VALUES(?,'screenshot',?,?,?)",
+                                 (aid, image.name, rel, db.now()))
+                teaching.section_create(req({'cid': self.cid}, {'title': '导语', 'kind': 'note',
+                                        'intro': r'如图 \qbankimage {%s}' % rel}))
+                snap = build.make_snapshot(self.cid)
+                build._validate_fragments(snap)
+                available, warnings = build._copy_assets(snap, Path(directory)/'output')
+                body = exbook.render_body(snap, snap['options'], 'student', available)
+                self.assertEqual(warnings, [])
+                self.assertIn(r'\qbankimage{assets/%s.png}' % aid, body)
+                self.assertEqual((Path(directory)/'output'/'assets'/f'{aid}.png').read_bytes(), b'figure fixture')
+
+    def test_tex_hint_does_not_split_an_optional_command_argument(self):
+        hint = r'按图 \qbankimage[scale=.5]{assets/示意图.png} 找零点。'
+        self.assertEqual(exbook._cut_safely(hint, 24), '按图')
+        self.assertIn(r'\qbankimage[scale=.5]{assets/示意图.png}', exbook._cut_safely(hint, 60))
+        self.assertEqual(exbook._cut_safely(r'先求 \textbf{导数的两个零点} 再讨论。', 14), '先求')
+        self.assertEqual(exbook._num(float('inf')), '0')
+        self.assertEqual(exbook._num(float('nan')), '0')
+
+    def test_page_count_uses_final_compiler_summary(self):
+        self.assertEqual(build._parse_pages("Output written on student.xdv (4 pages, 99 bytes).\nstudent.pdf: 5 pages\n"),5)
+        self.assertEqual(build._parse_pages("Output written on student.xdv\n(3 pages, 99 bytes).\n"), 3)
+        self.assertIsNone(build._parse_pages("Missing reference [41]"))
+
     def test_requested_student_hints_are_distinct_from_copied_teacher_notes(self):
         snap = build.make_snapshot(self.cid)
         version = next(iter(snap['question_versions'].values()))['version']
@@ -233,6 +268,14 @@ class LayoutTest(unittest.TestCase):
         options=[{'text':str(i)} for i in range(4)]
         self.assertNotIn('qbankfourchoices',exbook._options_latex(options,'vertical'))
         self.assertIn('qbankfourchoices',exbook._options_latex(options,'auto'))
+
+    def test_explicit_choice_layout_preserves_labels_and_skips_empty_rows(self):
+        options = [{'key': 'A', 'text': '甲'}, {'key': 'B', 'text': ''}, {'key': 'C', 'text': '丙'}]
+        horizontal = exbook._options_latex(options, 'horizontal')
+        self.assertIn(r'\begin{tabularx}', horizontal)
+        self.assertIn('A.~甲 & C.~丙', horizontal)
+        self.assertIn(r'\par A.~甲\par C.~丙', exbook._options_latex(options, 'vertical'))
+        self.assertIsNone(exbook._options_latex([{'key': 'A', 'text': ' '}], 'vertical'))
 
     def test_section_page_break_keeps_heading_with_question(self):
         snap=build.make_snapshot(self.cid)

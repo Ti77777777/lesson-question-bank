@@ -126,6 +126,18 @@ class SecurityTest(unittest.TestCase):
                 self.assertEqual(headers.get('X-Content-Type-Options'), 'nosniff')
                 self.assertEqual(self.call('POST', url, {})[0], 405)
 
+    def test_attachment_read_and_unsupported_method(self):
+        blob = b'%PDF-1.4 attachment fixture'
+        url = self.upload('head-fixture.pdf', blob)
+        status, headers, body = self.call('HEAD', url)
+        self.assertEqual(status, 200)
+        self.assertEqual(headers['Content-Length'], str(len(blob)))
+        self.assertEqual(body, b'')
+        # A rejected upload does not have to finish sending its body.
+        status, headers, _ = self.call('POST', url, raw=b'', headers={'Content-Length': '10'})
+        self.assertEqual(status, 405)
+        self.assertEqual(headers['Allow'], 'GET, HEAD')
+
     def test_pdf_images_and_response_headers_remain_usable(self):
         for name, raw, expected in (('fixture.pdf', b'%PDF-1.4 fixture', 'application/pdf'),
                                     ('fixture.png', b'\x89PNG\r\n\x1a\nfixture', 'image/png')):

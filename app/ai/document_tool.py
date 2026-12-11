@@ -36,6 +36,14 @@ def save_png(image, target):
         temporary.unlink(missing_ok=True)
 
 
+def source_digest(source):
+    digest = hashlib.sha256()
+    with source.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def prepare(source, directory):
     from PIL import Image, ImageOps
     directory.mkdir(parents=True, exist_ok=True)
@@ -65,7 +73,7 @@ def prepare(source, directory):
             im=ImageOps.exif_transpose(opened).convert('RGB')
             path=directory/'page-001.png'; save_png(im, path)
             pages=[{'page':1,'path':str(path),'width':im.width,'height':im.height,'text':'','words':[]}]
-    return {'pages':pages,'sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'layout_version':LAYOUT_VERSION}
+    return {'pages':pages,'sha256':source_digest(source),'layout_version':LAYOUT_VERSION}
 
 def crop(source, target, box):
     from PIL import Image

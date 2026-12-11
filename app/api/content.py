@@ -111,7 +111,7 @@ def _as_float(value, field: str):
         return None
     try:
         num = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ApiError(400, "bad_field", f"字段 {field} 必须是数字")
     if not math.isfinite(num) or num < 0:
         raise ApiError(400, "bad_field", f"字段 {field} 必须是非负有限数")
@@ -479,13 +479,29 @@ def _optional_id(value, field):
     return _text(_optional_string(value, field)) or None
 
 
+def _check_text_fields(data, fields):
+    for field in fields:
+        _optional_string(data.get(field), field)
+
+
+def _solution_fields(data):
+    _check_text_fields(data, ("label", "steps", "approach", "conditions", "teacher_tip"))
+    tags = data.get("method_tags")
+    if tags is not None and (not isinstance(tags, list) or
+                             any(not isinstance(tag, str) or not tag.strip() for tag in tags)):
+        raise ApiError(400, "bad_field", "method_tags 必须是标签 ID 数组")
+
+
 def _insert_solutions(conn, version_id: str, items, ts: str) -> list[str]:
     """在版本下批量写解法；同一版本内 is_primary 只允许一个。"""
     created: list[str] = []
     primary_done = False
+    if items is not None and not isinstance(items, list):
+        raise ApiError(400, "bad_solution", "solutions 必须是数组")
     for idx, item in enumerate(items or []):
         if not isinstance(item, dict):
             raise ApiError(400, "bad_solution", "solutions 数组元素必须是对象")
+        _solution_fields(item)
         label = _text(item.get("label")) or f"解法{idx + 1}"
         steps = item.get("steps")
         if not _text(steps):
@@ -515,6 +531,7 @@ def _insert_solutions(conn, version_id: str, items, ts: str) -> list[str]:
 
 
 def _link_solution_tag(conn, solution_id: str, tag_id: str, ts: str) -> None:
+    tag_id = tag_id.strip()
     tag = conn.execute("SELECT id, merged_into, status FROM tag WHERE id = ?",
                        (tag_id,)).fetchone()
     if tag is None:
@@ -526,9 +543,21 @@ def _link_solution_tag(conn, solution_id: str, tag_id: str, ts: str) -> None:
         (solution_id, tag_id, ts))
 
 
+def _occurrence_fields(occ):
+    _check_text_fields(occ, ("raw_text", "ocr_tool", "ocr_at", "ocr_suspect", "note"))
+    for field in ("print_page", "qno"):
+        # Keep numeric page and question labels accepted by older clients.
+        value = occ.get(field)
+        if value is not None and not isinstance(value, (str, int, float)):
+            raise ApiError(400, "bad_field", f"{field} 必须是文本或数字")
+
+
 def _insert_occurrence(conn, qid: str, version_id: str, occ: dict, ts: str) -> str:
     """写一条出处。source 为空时必须 pending=1（出处待确认）。"""
-    occ = occ or {}
+    occ = {} if occ is None else occ
+    if not isinstance(occ, dict):
+        raise ApiError(400, "bad_field", "occurrence 必须是对象")
+    _occurrence_fields(occ)
     source_id = _optional_id(occ.get("source_id"), "source_id")
     pending = 1 if _text(occ.get("pending")).lower() in ("1", "true", "yes", "y") else 0
     if not source_id and not pending:
@@ -568,12 +597,14 @@ def _insert_occurrence(conn, qid: str, version_id: str, occ: dict, ts: str) -> s
 
 
 def _insert_question_tags(conn, qid: str, tags, ts: str) -> None:
+    if tags is not None and not isinstance(tags, list):
+        raise ApiError(400, "bad_tag", "tags 必须是数组")
     for item in tags or []:
         if isinstance(item, str):
             item = {"tag_id": item}
         if not isinstance(item, dict):
             raise ApiError(400, "bad_tag", "tags 数组元素必须是对象或标签 ID")
-        tid = _text(item.get("tag_id"))
+        tid = _optional_id(item.get("tag_id"), "tag_id")
         if not tid:
             raise ApiError(400, "missing_field", "打标签需要 tag_id")
         role = _text(item.get("role")) or "primary"
@@ -594,6 +625,7 @@ def _insert_question_tags(conn, qid: str, tags, ts: str) -> None:
 
 
 def _validate_version_fields(fields):
+    _check_text_fields(fields, ("answer", "analysis", "change_note", "created_by"))
     for field, element_type in (("material_refs", str), ("answer_keys", str),
                                 ("subquestions", dict), ("options", dict)):
         value = fields.get(field)
@@ -608,6 +640,7 @@ def _validate_version_fields(fields):
 def _create_question(data: dict, conn) -> str:
     """新建题目：question + version 1 + solutions + tags + occurrence，一次事务完成。"""
     _validate_version_fields(data)
+    _check_text_fields(data, ("short_name", "rec_reason", "note"))
     qtype = _text(data.get("qtype"))
     if qtype not in QTYPES:
         raise ApiError(400, "bad_qtype", "题型必须是 single、multi、blank、solve 之一")
@@ -631,6 +664,7 @@ def _create_question(data: dict, conn) -> str:
     diff = data.get("difficulty") or {}
     if not isinstance(diff, dict):
         raise ApiError(400, "bad_field", "difficulty 必须是对象")
+    _check_text_fields(diff, ("level", "note"))
     rec_level = _text(data.get("rec_level")) or None
     if rec_level and rec_level not in ("S", "A", "B", "C"):
         raise ApiError(400, "bad_field", "rec_level 只能是 S、A、B、C")
@@ -672,7 +706,7 @@ def _create_question(data: dict, conn) -> str:
     _insert_question_tags(conn, qid, data.get("tags"), ts)
 
     if "occurrence" in data:
-        occ = data.get("occurrence") or {}
+        occ = data["occurrence"]
     else:
         occ = {"pending": 1}
     _insert_occurrence(conn, qid, vid, occ, ts)
@@ -702,6 +736,7 @@ def inbox_list(req):
 
 @post("/api/inbox")
 def inbox_create(req):
+    _check_text_fields(req.json, ("raw_text", "file_name", "file_rel_path", "source_hint", "note", "operator"))
     raw_text = req.body("raw_text")
     file_name = req.body("file_name")
     file_rel_path = req.body("file_rel_path")
@@ -821,10 +856,11 @@ def source_list(req):
 
 @post("/api/sources")
 def source_create(req):
-    name = req.body("name", required=True)
+    req.body("name", required=True)
+    _check_text_fields(req.json, ("edition", "publisher", "usage_scope", "license_basis", "pending_note", "note"))
     from app.api.workspace import source_patch, SOURCE_FIELDS
     metadata = source_patch({k:v for k,v in req.json.items() if k in SOURCE_FIELDS})
-    name = metadata['name']
+    name = metadata["name"]
     kind = _text(req.body("kind", "other"))
     if kind not in SOURCE_KINDS:
         raise ApiError(400, "bad_field", "kind 取值不合法")
@@ -925,6 +961,7 @@ def source_file_upload(req):
 
     digest = hashlib.sha256(blob).hexdigest()
     pages = _as_int(req.body("pages"), "pages", 1)
+    note = _optional_string(req.body("note"), "note")
     folder = db.store_dir("sources") / source["id"]
     folder.mkdir(parents=True, exist_ok=True)
     written = None
@@ -949,7 +986,7 @@ def source_file_upload(req):
                 "INSERT INTO source_file(id, source_id, filename, rel_path, sha256, bytes, "
                 "pages, uploaded_at, note) VALUES(?,?,?,?,?,?,?,?,?)",
                 (fid, source["id"], target.name, rel_path, digest, len(blob),
-                 pages, db.now(), req.body("note")))
+                 pages, db.now(), note))
             db.audit("upload_source_file", "source_file", fid,
                      {"source_id": source["id"], "filename": target.name, "sha256": digest,
                       "bytes": len(blob)})
@@ -977,11 +1014,11 @@ def source_file_list(req):
 
 @post("/api/occurrences")
 def occurrence_create(req):
-    qid = _text(req.body("question_id", required=True))
+    qid = _optional_id(req.body("question_id", required=True), "question_id")
     question = _question_or_404(qid)
     if question.get("merged_into"):
         raise ApiError(409, "merged", f"题目 {qid} 已合并到 {question['merged_into']}，请改挂到目标题")
-    version_id = _text(req.body("version_id")) or question.get("current_version_id")
+    version_id = _optional_id(req.body("version_id"), "version_id") or question.get("current_version_id")
     if version_id and db.one("SELECT 1 AS x FROM question_version WHERE id = ?",
                              (version_id,)) is None:
         raise ApiError(404, "not_found", f"题目版本 {version_id} 不存在")
@@ -997,12 +1034,15 @@ def occurrence_create(req):
 def occurrence_update(req):
     occ = _occurrence_or_404(req.params["oid"])
     data = dict(req.json)
+    _occurrence_fields(data)
+    if "pdf_page" in data:
+        data["pdf_page"] = _as_int(data["pdf_page"], "pdf_page", 1)
     fields = ("question_version_id", "source_id", "source_file_id", "pdf_page",
               "print_page", "qno", "screenshot_asset_id", "raw_text", "ocr_tool",
               "ocr_at", "ocr_suspect", "pending", "note")
     for field in ("source_id", "source_file_id", "question_version_id", "screenshot_asset_id"):
         if field in data:
-            data[field] = _text(data[field]) or None
+            data[field] = _optional_id(data[field], field)
     if "pending" in data:
         data["pending"] = _as_int(data["pending"], "pending", 0, 1) or 0
     if "source_id" in data and data["source_id"]:
@@ -1102,6 +1142,8 @@ def question_update(req):
                 value = _as_float(value, field)
             elif field in ("status", "rec_level"):
                 value = _text(value) or None
+            else:
+                value = _optional_string(value, field)
             sets.append(f"{field} = ?")
             params.append(value)
     if not sets:
@@ -1360,6 +1402,7 @@ def _check_target(target_type: str, target_id: str) -> None:
 
 @post("/api/reviews")
 def review_create(req):
+    _check_text_fields(req.json, ("reviewer", "note"))
     target_type = _text(req.body("target_type", required=True))
     target_id = _text(req.body("target_id", required=True))
     item = _text(req.body("item", required=True))
@@ -1413,6 +1456,7 @@ def solution_create(req):
     _assert_editable_version(question, version["id"])
 
     data = req.json
+    _solution_fields(data)
     label = _text(data.get("label")) or "解法"
     steps = data.get("steps")
     if not _text(steps):
@@ -1589,7 +1633,8 @@ def tag_create(req):
     if dimension not in TAG_DIMENSIONS:
         raise ApiError(400, "bad_field",
                        "dimension 只能是 knowledge、textbook、prereq、method、idea、purpose、error")
-    parent_id = _text(req.body("parent_id")) or None
+    _check_text_fields(req.json, ("name", "definition", "note"))
+    parent_id = _optional_id(req.body("parent_id"), "parent_id")
     if parent_id:
         _tag_or_404(parent_id)
     dup = db.one("SELECT id FROM tag WHERE dimension = ? AND name = ?", (dimension, name))
@@ -1784,7 +1829,7 @@ def relation_create(req):
                 raise ApiError(409, "relation_cycle", f"该关系会形成环路：{chain}",
                                {"cycle": chain})
 
-        note = req.body("note")
+        note = _optional_string(req.body("note"), "note")
         confirmed = 1 if req.body("confirmed") else 0
         ts = db.now()
         rid = db.next_id(conn, "REL")
@@ -1815,7 +1860,7 @@ def relation_update(req):
     values: list = []
     if "note" in data:
         sets.append("note = ?")
-        values.append(data["note"])
+        values.append(_optional_string(data["note"], "note"))
     if "confirmed" in data:
         sets.append("confirmed = ?")
         values.append(1 if data["confirmed"] else 0)

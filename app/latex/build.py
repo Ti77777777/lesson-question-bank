@@ -91,6 +91,17 @@ def make_snapshot(collection_id: str, options: dict | None = None) -> dict:
         questions.setdefault(qid, entry)  # 保留旧消费者使用的按题目编号索引
         answers.setdefault(qid, str(version.get("answer") or ""))
 
+    from app.ai.contracts import IMAGE_COMMAND
+    intro_paths = {match[2] for section in sections
+                   for match in IMAGE_COMMAND.finditer(section.get("intro") or "")}
+    known_asset_paths = {asset.get("rel_path") for entry in question_versions.values()
+                         for asset in entry.get("assets") or []}
+    intro_assets = []
+    for path in sorted(intro_paths - known_asset_paths):
+        asset = db.one("SELECT * FROM asset WHERE rel_path=? ORDER BY id LIMIT 1", (path,))
+        if asset:
+            intro_assets.append(asset)
+
     resolved = exbook.normalise_options(options, collection)
     from app.layout import apply
     layout = collection.get("layout_options") or {}
@@ -98,6 +109,7 @@ def make_snapshot(collection_id: str, options: dict | None = None) -> dict:
     return {
         "collection": collection,
         "sections": sections,
+        "section_assets": intro_assets,
         "items": items,
         "questions": questions,
         "snapshot_schema": 2,
@@ -141,20 +153,17 @@ def _run(cmd: list[str], cwd: Path, env: dict) -> tuple[int, str]:
 
 
 _PAGE_PATTERNS = (
-    re.compile(r"^\s*Output written on [^\r\n]*?\((\d+) pages?\b", re.M),
-    re.compile(r"^\s*[^\r\n]*?\.pdf:\s*(\d+)\s+pages?\b", re.M),
+    re.compile(r"^[ \t]*[^:\r\n]+\.pdf:[ \t]*(\d+)[ \t]+pages?[ \t]*(?:written\.?)?[ \t]*$", re.M),
+    re.compile(r"^[ \t]*Output written on [^\r\n]*?\.(?:xdv|pdf)\s*\((\d+)\s+pages?,\s+\d+\s+bytes?\)\.", re.M),
 )
 
 
 def _parse_pages(text: str) -> int | None:
-    """页数取自编译器自己的输出；xelatex 的 Output written 作为兜底。"""
+    """优先读取转换器的页数，其次读取 XeLaTeX 的最终汇总。"""
     for pattern in _PAGE_PATTERNS:
-        match = pattern.search(text or "")
-        if match:
-            return int(match.group(1))
-    marks = re.findall(r"\[(\d+)\]", text or "")
-    if marks:
-        return max(int(m) for m in marks)
+        matches = pattern.findall(text or "")
+        if matches:
+            return int(matches[-1])
     return None
 
 

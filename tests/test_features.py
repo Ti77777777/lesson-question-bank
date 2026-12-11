@@ -140,6 +140,26 @@ class FeatureTest(unittest.TestCase):
         self.assertEqual(db.scalar('SELECT state FROM ai_job WHERE id=?',(j,)),'paused');self.assertFalse(result['queued'])
         self.assertEqual(db.scalar('SELECT count(*) FROM ai_step_run'),0)
 
+    def test_ai_manual_edits_keep_type_and_failed_job_state(self):
+        jid, qid, source = self.question_job()
+        path = '/api/ai/questions/' + qid
+        continued = {**source, 'continuation': True, 'stem': ''}
+        self.call(path + '/edit', {'source': continued}, status=400)
+        page = {'pages': [{'page': 1, 'words': []}]}
+        with patch.object(documents, 'prepare', return_value=page):
+            self.call(path + '/regions', {'source': continued, 'revision': 1, 'confirmed': True,
+                      'regions': [{'page': 1, 'bbox': [.1, .1, .9, .7]}]}, status=400)
+        self.call(path + '/edit', {'source': {**source, 'qtype': 'solve'}})
+        self.assertEqual(db.scalar('SELECT qtype FROM ai_question WHERE id=?', (qid,)), 'solve')
+        error = {'message': '保留原错误'}
+        for state in ('failed', 'partial', 'budget_paused'):
+            with db.transaction() as conn:
+                conn.execute('UPDATE ai_job SET state=?,error_json=? WHERE id=?',
+                             (state, db.dumps(error), jid))
+            self.call('/api/ai/jobs/' + jid + '/control', {'action': 'pause'}, status=409)
+            job = self.call('/api/ai/jobs/' + jid)['job']
+            self.assertEqual((job['state'], job['error']), (state, error))
+
     def test_regions_reject_answer_label_stale_revision_and_invalid_page(self):
         j,q,_=self.question_job();path='/api/ai/questions/'+q+'/regions'
         payload={'revision':1,'confirmed':True,'regions':[{'page':1,'bbox':[0,0,1,.8]}]}
@@ -252,9 +272,43 @@ class FeatureTest(unittest.TestCase):
             self.call('/api/questions', {**body, **invalid}, status=400)
         q = self.call('/api/questions', body)['question']['id']
         self.call(f'/api/questions/{q}/versions', {'subquestions': ['invalid']}, status=400)
-        for invalid in ({'coverage': {'knowledge': 123}}, {'purpose': None}, {'duration_min': 'nan'}):
+        for invalid in ({'coverage': {'knowledge': 123}}, {'coverage': [{'dimension': [], 'name': '导数'}]},
+                        {'purpose': None}, {'duration_min': 'nan'}, {'duration_min': -1}):
             self.call('/api/collections', {'title': '格式校验', **invalid}, status=400)
         self.call('/api/questions?exclude_days=999999999', status=400)
+
+    def test_invalid_optional_fields_return_400(self):
+        base = {'qtype': 'solve', 'stem': '验证可选字段'}
+        q = self.call('/api/questions', base)
+        qid, vid = q['question']['id'], q['current_version']['id']
+        source = self.source()
+        cid = self.call('/api/collections', {'title': '字段边界'})['collection']['id']
+        item_path = f'/api/collections/{cid}/items'
+        item = self.call(item_path, {'question_id': qid})['item']
+        section = self.call(f'/api/collections/{cid}/sections', {'title': '分节'})['section']
+        cases = [
+            ('POST', '/api/inbox', {'raw_text': '题目', 'note': []}),
+            ('POST', '/api/sources', {'name': '资料', 'edition': {}}),
+            ('POST', '/api/questions', {**base, 'answer': []}),
+            ('POST', '/api/questions', {**base, 'solutions': [{'steps': {}}]}),
+            ('POST', f'/api/questions/{qid}/versions', {'analysis': {}}),
+            ('PATCH', f'/api/questions/{qid}', {'note': []}),
+            ('PATCH', f'/api/occurrences/{q["occurrences"][0]["id"]}', {'raw_text': []}),
+            ('POST', '/api/occurrences', {'question_id': qid, 'source_id': source['id'], 'print_page': {}}),
+            ('POST', f'/api/versions/{vid}/solutions', {'steps': '解法', 'method_tags': [[]]}),
+            ('POST', item_path, {'question_id': qid, 'version_id': ['other']}),
+            ('PATCH', '/api/items/' + item['id'], {'solution_id': {'id': 'other'}}),
+            ('PATCH', '/api/sections/' + section['id'], {'order_no': 2**63}),
+            ('POST', f'/api/collections/{cid}/reorder', {'items': [{'id': item['id'], 'order_no': 0, 'section_id': {'id': 'other'}}]}),
+            ('POST', f'/api/collections/{cid}/layout/pdf', {'layout': 'invalid'}),
+        ]
+        for method, path, body in cases:
+            with self.subTest(path=path, body=body):
+                self.call(path, body, method=method, status=400)
+        self.assertEqual(db.scalar('SELECT current_version_id FROM question WHERE id=?', (qid,)), vid)
+        batch = self.call(item_path + '/batch', {'operation_id': 'bad-field-batch-001',
+                          'items': [{'question_id': qid, 'version_id': ['bad']}]})
+        self.assertEqual(batch['results'][0]['code'], 'bad_field')
 
     def test_assignment_collection_change_must_match_saved_release(self):
         first, second = [self.call('/api/collections', {'title': title})['collection']['id']

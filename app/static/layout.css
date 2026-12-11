@@ -40,7 +40,7 @@
 .paper-points { margin-left:10px; font-size:13px; }
 .paper-source { color:#819087; font-size:11px; }
 .paper-choices { display:grid; grid-template-columns:1fr; gap:8px 14px; margin:12px 0 6px; }
-.paper-choices.horizontal { grid-template-columns:repeat(4,1fr); }
+.paper-choices.horizontal { grid-template-columns:repeat(var(--choices-columns, 4), minmax(0, 1fr)); }
 .paper-choices>div { min-width:0; }
 .paper-choices b { font-weight:500; }
 .paper-subs>div { margin:12px 0; }

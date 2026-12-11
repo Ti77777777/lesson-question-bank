@@ -174,14 +174,12 @@ def asset_targets(snapshot: dict) -> list[tuple[dict, str, str]]:
     seen: set[str] = set()
     out: list[tuple[dict, str, str]] = []
     from app.snapshots import entries
-    for entry in entries(snapshot):
-        for asset in entry.get("assets") or []:
-            aid = asset.get("id")
-            if not aid or aid in seen:
-                continue
-            dest = asset_dest(asset)
-            if not dest:
-                continue
+    assets = [asset for entry in entries(snapshot) for asset in entry.get("assets") or []]
+    assets.extend(snapshot.get("section_assets") or [])
+    for asset in assets:
+        aid = asset.get("id")
+        dest = asset_dest(asset)
+        if aid and aid not in seen and dest:
             seen.add(aid)
             out.append((asset, dest, asset.get("rel_path")))
     return out
@@ -209,31 +207,30 @@ def _stem_latex(version: dict) -> str:
 
 
 def _options_latex(options, layout="auto") -> str | None:
-    """四个选项走 \\fourchoices，三个走 \\threechoices，其余逐行排。"""
-    if not options:
+    """保留原选项序号，自动布局时沿用模板的选项宽度检测。"""
+    choices = []
+    for index, option in enumerate(options or []):
+        label = chr(65 + index) if index < 26 else str(index + 1)
+        text = option
+        if isinstance(option, dict):
+            label = str(option.get("key") or label)
+            text = option.get("text")
+        if str(text or "").strip():
+            choices.append((label, str(text).strip()))
+    if not choices:
         return None
-    texts = []
-    for opt in options:
-        text = (opt.get("text") if isinstance(opt, dict) else opt) or ""
-        texts.append(str(text).strip())
-    texts = [t for t in texts if t != ""]
-    if not texts:
-        return None
-    if layout == "horizontal" and len(texts) > 1:
-        cells = ["%s.~%s" % (chr(65 + i), value) for i, value in enumerate(texts)]
-        return r"\par\noindent " + r"\hfill ".join(cells) + r"\par"
-    if layout == "vertical":
-        return "\\par " + "\\par ".join("%s.~%s" % (chr(65+i), text) for i, text in enumerate(texts))
-    if len(texts) == 4:
-        return "\\qbankfourchoices{%s}{%s}{%s}{%s}" % tuple(texts)
-    if len(texts) == 3:
-        return "\\threechoices{%s}{%s}{%s}" % tuple(texts)
-    if not texts:
-        return None
-    labels = "ABCDEFGH"
-    return "\\par " + "\\par ".join(
-        "%s.~%s" % (labels[i] if i < len(labels) else i + 1, t)
-        for i, t in enumerate(texts))
+
+    labels, texts = zip(*choices)
+    cells = [f"{plain(label)}.~{text}" for label, text in choices]
+    if layout == "horizontal" and len(cells) > 1:
+        return (r"\par\noindent\begin{tabularx}{\linewidth}{@{}*{%d}{>{\raggedright\arraybackslash}X}@{}}" % len(cells)
+                + "\n" + " & ".join(cells) + "\n" + r"\end{tabularx}\par")
+    if layout == "auto":
+        if labels == ("A", "B", "C", "D"):
+            return r"\qbankfourchoices{%s}{%s}{%s}{%s}" % texts
+        if labels == ("A", "B", "C"):
+            return r"\threechoices{%s}{%s}{%s}" % texts
+    return r"\par " + r"\par ".join(cells)
 
 
 def _selected_subquestions(version: dict, item: dict) -> list[dict]:
@@ -362,16 +359,21 @@ def _cut_safely(text: str, limit: int) -> str:
     公式拦腰截断，编译时报 Missing $。这里先跳到第一个「不在公式里」的句读，
     没有句读再按长度截断，且截断点必须落在公式之外。
     """
+    from app.ai.contracts import IMAGE_COMMAND
     from app.math_notation import math_spans
     text = text.strip()
     spans = {start: end for start, end, *_ in math_spans(text)}
     if re.search(r'\\(?:begin|end)\b', text):
         return text if len(text) <= limit else ""
-    depth = cut = i = 0
+    images = {match.start(): match.end() for match in IMAGE_COMMAND.finditer(text)}
+    depth = optional_depth = cut = i = 0
     pending_argument = False
     while i < len(text) and i < limit:
         if i in spans:
             i = spans[i]
+        elif i in images:
+            i = images[i]
+            pending_argument = False
         elif text[i] == '\\':
             token = re.match(r'\\(?:[A-Za-z]+|.)', text[i:])
             if not token:
@@ -382,7 +384,12 @@ def _cut_safely(text: str, limit: int) -> str:
             char = text[i]
             if char == '$':
                 break
-            if char == '{':
+            if char == '[' and (pending_argument or optional_depth):
+                optional_depth += 1
+            elif char == ']' and optional_depth:
+                optional_depth -= 1
+                pending_argument = True
+            elif char == '{':
                 pending_argument = False
                 depth += 1
             elif not char.isspace() and char != '}':
@@ -390,10 +397,10 @@ def _cut_safely(text: str, limit: int) -> str:
             elif char == '}':
                 depth -= 1
             i += 1
-            if depth == 0 and char in '，。；;：:！？!?':
+            if depth == optional_depth == 0 and not pending_argument and char in '，。；;：:！？!?':
                 return text[:i].strip()
         next_char = text[i:].lstrip()[:1]
-        if depth == 0 and i <= limit and not pending_argument and next_char not in ("{", "["):
+        if depth == optional_depth == 0 and i <= limit and not pending_argument and next_char not in ("{", "["):
             cut = i
     return text[:cut].strip()
 

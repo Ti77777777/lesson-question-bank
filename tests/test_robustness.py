@@ -22,7 +22,7 @@ os.environ['QBANK_AI_WORKER']='0'
 for suffix in ('','-wal','-shm'):Path(os.environ['QBANK_DB']+suffix).unlink(missing_ok=True)
 from app import db
 from app.server import Handler,create_app
-from app.ai import contracts,documents,export,provider,worker
+from app.ai import contracts,document_tool,documents,export,provider,settings,worker
 
 SOLVE={'status':'solved','answer':'2','answer_keys':[],
        'solutions':[{'label':'解法一','steps':'$1+1=2$'}],'subanswers':[]}
@@ -99,6 +99,35 @@ class RobustnessTest(unittest.TestCase):
         contracts.text(entry['version']['answer'],'answer')
         contracts.text(entry['solutions'][0]['steps'],'steps')
         self.assertEqual(candidate,original)
+
+    def test_document_digest_is_bounded_and_reused_until_file_changes(self):
+        from tempfile import TemporaryDirectory
+        class Chunked(io.BytesIO):
+            def read(self, size=-1):
+                if not 0 < size <= 1024 * 1024:
+                    raise AssertionError("expected a bounded read")
+                return super().read(size)
+        data = b'fixture' * 300000
+        source = SimpleNamespace(open=lambda mode: Chunked(data))
+        self.assertEqual(document_tool.source_digest(source), hashlib.sha256(data).hexdigest())
+        with TemporaryDirectory(dir=ROOT/'build') as tmp:
+            path = Path(tmp)/'fixture.pdf'
+            path.write_bytes(b'first')
+            def sha():
+                stat = path.stat()
+                return documents._source_digest(path, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+            with patch.object(documents, 'source_digest', wraps=document_tool.source_digest) as digest:
+                self.assertEqual(sha(), sha())
+                self.assertEqual(digest.call_count, 1)
+                path.write_bytes(b'new content')
+                self.assertEqual(sha(), hashlib.sha256(b'new content').hexdigest())
+                self.assertEqual(digest.call_count, 2)
+
+    def test_model_endpoint_trims_spaces_at_the_edges(self):
+        result = settings.validate({'base_url': '  https://example.invalid/v1/  '}, require_model=False)
+        self.assertEqual(result['base_url'], 'https://example.invalid/v1')
+        with self.assertRaises(ValueError):
+            settings.validate({'base_url': 'https://example.invalid/a b'}, require_model=False)
 
     def test_document_tool_rejects_non_object_reply(self):
         with patch.object(documents.subprocess,'run',return_value=SimpleNamespace(stdout='[]',returncode=0)):

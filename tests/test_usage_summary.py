@@ -124,6 +124,13 @@ class UsageSummaryTest(unittest.TestCase):
             return exc.code, json.loads(exc.read().decode("utf-8") or "{}")
 
     # ---------------------------------------------------------- 用例
+    def test_question_ids_allow_spaces_and_deduplicate(self):
+        status, data = self.get("/api/usage-summary", audience_id="AUD000001", days=60,
+                                question_ids="Q000001, Q000002, Q000002 ")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["checked"], 2)
+        self.assertEqual(set(data["items"]), {"Q000001", "Q000002"})
+
     def test_01_only_actual_usage_counts_and_latest_wins(self):
         status, data = self.get("/api/usage-summary", audience_id="AUD000001", days=60)
         self.assertEqual(status, 200)

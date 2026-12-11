@@ -4,7 +4,7 @@ import { flash, confirmDialog } from '../lib/ui.js';
 import { draftStore, autosaver } from '../lib/drafts.js';
 import { mountLayoutTemplates } from '../lib/layout-templates.js';
 import { rememberCollection } from '../lib/recent-work.js';
-import { richToHtml, loadKatex } from '../lib/math.js';
+import { figureUrl, richToHtml, loadKatex } from '../lib/math.js';
 import { paginateBlocks } from '../lib/layout-preview.js';
 import { groupedItems, movePreviewItem, bindLayoutInteractions } from '../lib/layout-interactions.js';
 
@@ -122,13 +122,19 @@ export default async function mount(root, ctx) {
     const subkeys = i.subq_keys || [], subs = (q.subquestions || []).filter(s => !subkeys.length || subkeys.includes(String(s.key)));
     const optionLayout = i.options_layout || options.options_layout || 'auto';
     const source = options.show_sources && entry.source_label ? `<div class="paper-source">${esc(entry.source_label)}</div>` : '';
-    const choices = (q.options || []).map(o => `<div><b>${esc(o.key)}.</b> ${richToHtml(o.text)}</div>`).join('');
+    const choiceRows = (q.options || []).map((choice, index) =>
+      typeof choice === 'string' ? { key: String.fromCharCode(65 + index), text: choice } : choice
+    ).filter(choice => String(choice?.text ?? '').trim());
+    const choices = choiceRows.map(o => `<div><b>${esc(o.key)}.</b> ${richToHtml(o.text)}</div>`).join('');
     let html = `<div class="paper-stem"><b class="paper-number">${number}.</b>${i.required === 0 ? '<b>（选做）</b>' : ''}${source}${richToHtml(q.stem)}${i.points != null ? `<span class="paper-points">（${Number(i.points)}分）</span>` : ''}</div>`;
     for (const a of entry.assets || []) {
-      if (q.teaching?.asset_placement === 'inline' || !/^assets\/[A-Za-z0-9_./-]+\.(png|jpe?g|webp)$/i.test(a.rel_path || '') || a.rel_path.includes('..')) continue;
-      html += `<img class="paper-figure" src="/files/${a.rel_path.split('/').map(encodeURIComponent).join('/')}" alt="题目配图">`;
+      const url = figureUrl(a.rel_path);
+      if (q.teaching?.asset_placement === 'inline' || !url) continue;
+      html += `<img class="paper-figure" src="${url}" alt="题目配图">`;
     }
-    if (choices) html += `<div class="paper-choices ${optionLayout === 'vertical' ? 'vertical' : 'auto'}">${choices}</div>`;
+    if (choices) {
+      html += `<div class="paper-choices ${['horizontal', 'vertical'].includes(optionLayout) ? optionLayout : 'auto'}" style="--choices-columns:${choiceRows.length}">${choices}</div>`;
+    }
     if (subs.length) html += `<div class="paper-subs">${subs.map(s => `<div>（${esc(s.key)}）${richToHtml(s.text)}</div>`).join('')}</div>`;
     if (version === 'student') {
       const hint = q.teaching || {};

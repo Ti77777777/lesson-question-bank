@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import {normaliseMathBody} from '../app/static/lib/math-notation.js';
-import {richToHtml} from '../app/static/lib/math.js';
+import {figureUrl, richToHtml} from '../app/static/lib/math.js';
 
 test('browser and export use the same notation cases and leave protected text intact',()=>{
   const cases=JSON.parse(readFileSync(new URL('../examples/notation-cases.json',import.meta.url),'utf8'));
@@ -24,4 +24,12 @@ test('all rich render callers receive a superscript derivative and escaped ordin
     assert.match(html, /50 与/);
     assert.deepEqual(calls,[String.raw`f^{\prime}(x)=-2`]);assert.match(html,/&lt;b&gt;/);
   }finally{if(saved===undefined)delete globalThis.window;else globalThis.window=saved;}
+});
+
+test('registered figure paths can contain Unicode and dots', () => {
+  const path = 'assets/题库.测试/截.图.png';
+  const url = '/files/assets/' + encodeURIComponent('题库.测试') + '/' + encodeURIComponent('截.图.png');
+  assert.equal(figureUrl(path), url);
+  assert.ok(richToHtml('\\qbankimage {' + path + '}').includes('src="' + url + '"'));
+  assert.equal(figureUrl('assets/path/../image.png'), '');
 });

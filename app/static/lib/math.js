@@ -124,6 +124,13 @@ function segmentToHtml(raw) {
   return out;
 }
 
+export function figureUrl(path) {
+  if (typeof path !== 'string' ||
+      !/^assets\/(?:[\p{L}\p{N}_.-]+\/)*[\p{L}\p{N}_.-]+\.(?:png|jpe?g|webp)$/iu.test(path) ||
+      path.split('/').some(part => part === '.' || part === '..')) return '';
+  return '/files/' + path.split('/').map(encodeURIComponent).join('/');
+}
+
 // 导入图片保持在原题干/选项/解析的位置，不把解析图额外塞进学生题面。
 export function richToHtml(raw) {
   const source = String(raw ?? '');
@@ -136,11 +143,9 @@ export function richToHtml(raw) {
     if (match[1] !== undefined) {
       result += simpleTableToHtml(match[1], match[2]) ?? segmentToHtml(match[0]);
     } else {
-      const path = match[3];
-      const safe = /^assets\/(?:[\p{L}\p{N}_.-]+\/)*[\p{L}\p{N}_.-]+\.(?:png|jpe?g|webp)$/iu.test(path)
-        && !path.split('/').some(part => part === '.' || part === '..');
-      result += safe
-        ? `<img src="/files/${path.split('/').map(encodeURIComponent).join('/')}" alt="题目配图" loading="lazy" style="display:block;max-width:100%;max-height:460px;object-fit:contain;margin:10px auto;">`
+      const url = figureUrl(match[3]);
+      result += url
+        ? `<img src="${url}" alt="题目配图" loading="lazy" style="display:block;max-width:100%;max-height:460px;object-fit:contain;margin:10px auto;">`
         : esc(match[0]);
     }
     last = blockRe.lastIndex;

@@ -22,6 +22,7 @@ import re
 from datetime import datetime, timedelta
 
 from app import db
+from app.api.content import _optional_id, _optional_string
 from app.server import ApiError, delete, get, patch, post
 
 # ---------------------------------------------------------------- 常量
@@ -86,11 +87,13 @@ def _number(value, field: str):
         if not math.isfinite(number) or number < 0:
             raise ValueError()
         return number
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ApiError(400, "bad_field", f"{field} 必须是非负有限数，收到：{value}")
 
 
 def _order(value, field="order_no"):
+    if isinstance(value, bool) or isinstance(value, float) and not value.is_integer():
+        raise ApiError(400, "bad_field", f"{field} 必须是整数")
     try:
         order = int(value)
     except (TypeError, ValueError, OverflowError):
@@ -675,12 +678,12 @@ def _collection_payload(body: dict, partial: bool) -> dict:
         data["title"] = title
     for field in ("topic", "level", "prereqs", "objectives", "note", "template"):
         if field in body:
-            data[field] = None if body[field] is None else _text(body[field])
+            data[field] = _optional_string(body[field], field)
     if "duration_min" in body:
         minutes = _number(body["duration_min"], "duration_min")
         if minutes is not None and minutes <= 0:
             raise ApiError(400, "bad_field", "duration_min 必须大于 0")
-        data["duration_min"] = None if minutes is None else int(minutes)
+        data["duration_min"] = None if minutes is None else _order(int(minutes), "duration_min")
     if "purpose" in body:
         data["purpose"] = _enum(body["purpose"], PURPOSES, "purpose")
     if "status" in body:
@@ -864,8 +867,8 @@ def section_create(req):
             "INSERT INTO collection_section(id, collection_id, title, order_no, kind, intro, note) "
             "VALUES(?,?,?,?,?,?,?)",
             (sid, cid, title, _order(order_no), kind,
-             None if body.get("intro") is None else _text(body.get("intro")),
-             None if body.get("note") is None else _text(body.get("note"))),
+             _optional_string(body.get("intro"), "intro"),
+             _optional_string(body.get("note"), "note")),
         )
         _touch_collection(conn, cid)
         db.audit("section.create", "collection_section", sid, {"collection_id": cid, "title": title})
@@ -890,15 +893,12 @@ def section_update(req):
             raise ApiError(400, "bad_field", "分节标题不能为空")
         data["title"] = title
     if "order_no" in body:
-        try:
-            data["order_no"] = int(body["order_no"])
-        except (TypeError, ValueError):
-            raise ApiError(400, "bad_field", "order_no 必须是整数")
+        data["order_no"] = _order(body["order_no"])
     if "kind" in body:
         data["kind"] = _enum(body["kind"], SECTION_KINDS, "kind")
     for field in ("intro", "note"):
         if field in body:
-            data[field] = None if body[field] is None else _text(body[field])
+            data[field] = _optional_string(body[field], field)
     if not data:
         raise ApiError(400, "empty_body", "没有需要修改的字段")
     with db.transaction() as conn:
@@ -995,7 +995,7 @@ def _item_settings(body: dict, item: dict | None, version: dict) -> dict:
     elif item is None:
         data["hint_level"] = "none"
     if "solution_id" in body:
-        solution_id = body["solution_id"] or None
+        solution_id = _optional_id(body["solution_id"], "solution_id")
         if solution_id:
             vid = item["question_version_id"] if item else version["id"]
             row = db.one("SELECT id, question_version_id FROM solution WHERE id = ?", (solution_id,))
@@ -1037,7 +1037,8 @@ def item_create(req):
         raise ApiError(409, "merged",
                        f"题目 {qid} 已合并到 {question['merged_into']}，请改用它")
 
-    version_id = body.get("question_version_id") or body.get("version_id")
+    version_id = _optional_id(body.get("question_version_id"), "question_version_id")
+    version_id = version_id or _optional_id(body.get("version_id"), "version_id")
     if version_id:
         version = db.one("SELECT * FROM question_version WHERE id = ?", (version_id,))
         if version is None:
@@ -1055,7 +1056,7 @@ def item_create(req):
             raise ApiError(409, "no_version", f"题目 {qid} 还没有任何版本，请先录入题面")
         version = db.one("SELECT * FROM question_version WHERE id = ?", (version_id,))
 
-    section_id = body.get("section_id") or None
+    section_id = _optional_id(body.get("section_id"), "section_id")
     if section_id:
         _section_in_collection(section_id, cid)
 
@@ -1064,10 +1065,7 @@ def item_create(req):
         order_no = db.scalar(
             "SELECT COALESCE(MAX(order_no), -1) + 1 FROM collection_item WHERE collection_id = ?",
             (cid,)) or 0
-    try:
-        order_no = int(order_no)
-    except (TypeError, ValueError):
-        raise ApiError(400, "bad_field", "order_no 必须是整数")
+    order_no = _order(order_no)
 
     settings = _item_settings({key: value for key, value in body.items() if key in ITEM_FIELDS},
                               None, version)
@@ -1121,7 +1119,7 @@ def item_batch_create(req):
     entries = body.get("items")
     if not isinstance(entries, list) or not 1 <= len(entries) <= 100:
         raise ApiError(400, "bad_field", "items 必须是 1 至 100 条")
-    section_id = _text(body.get("section_id")) or None
+    section_id = _optional_id(body.get("section_id"), "section_id")
     def apply(conn, _before):
         if section_id:
             _section_in_collection(section_id, cid)
@@ -1148,7 +1146,8 @@ def item_batch_create(req):
                 if question["merged_into"]:
                     raise ApiError(409, "merged", "题目已合并到 %s" % question["merged_into"])
 
-                version_id = raw.get("question_version_id") or raw.get("version_id")
+                version_id = _optional_id(raw.get("question_version_id"), "question_version_id")
+                version_id = version_id or _optional_id(raw.get("version_id"), "version_id")
                 if version_id:
                     version = db.one("SELECT * FROM question_version WHERE id = ?", (version_id,))
                     if version is None:
@@ -1603,10 +1602,10 @@ def collection_command(req):
             version = db.one("SELECT * FROM question_version WHERE id = ?", (version_id,))
             if version is None or version["question_id"] != question_id:
                 raise ApiError(409, "version_mismatch", "要恢复的版本已失效或不属于该题")
-            section_id = payload.get("section_id") or None
+            section_id = _optional_id(payload.get("section_id"), "section_id")
             if section_id:
                 _section_in_collection(section_id, cid)
-            order_no = _order(payload.get("order_no") or 0)
+            order_no = _order(payload.get("order_no", 0))
             settings = _item_settings({key: payload[key] for key in ITEM_FIELDS if key in payload}, None, version)
             columns = (["id", "collection_id", "section_id", "question_id",
                         "question_version_id", "order_no", "created_at"] + list(settings.keys()))
@@ -1632,11 +1631,11 @@ def collection_command(req):
                                  "section_id": current["section_id"]})
             for row in rows:
                 iid = _text(row.get("id")).strip()
-                section_id = row.get("section_id") or None
+                section_id = _optional_id(row.get("section_id"), "section_id")
                 if section_id:
                     _section_in_collection(section_id, cid)
                 conn.execute("UPDATE collection_item SET order_no = ?, section_id = ? WHERE id = ?",
-                             (_order(row.get("order_no") or 0), section_id, iid))
+                             (_order(row.get("order_no", 0)), section_id, iid))
             inverse = {"action": "reorder", "item_id": "", "payload": {"items": previous}}
             label = "调整顺序"
 
@@ -1685,16 +1684,15 @@ def collection_reorder(req):
     section_ids = {row["id"] for row in db.all_(
         "SELECT id FROM collection_section WHERE collection_id = ?", (cid,))}
     for entry in rows:
-        iid = _text((entry or {}).get("id")).strip()
+        if not isinstance(entry, dict):
+            raise ApiError(400, "bad_body", "items 里的每一项都应为对象")
+        iid = _optional_id(entry.get("id"), "id")
         if not iid:
             raise ApiError(400, "bad_body", "items 里每一项都要有 id")
         if iid not in owned:
             raise ApiError(404, "not_found", f"条目 {iid} 不属于题单 {cid}")
-        try:
-            order_no = int(entry.get("order_no"))
-        except (TypeError, ValueError):
-            raise ApiError(400, "bad_body", f"条目 {iid} 的 order_no 必须是整数")
-        section_id = entry.get("section_id") or None
+        order_no = _order(entry.get("order_no"))
+        section_id = _optional_id(entry.get("section_id"), "section_id")
         if section_id and section_id not in section_ids:
             raise ApiError(400, "bad_body", f"分节 {section_id} 不属于题单 {cid}")
         plans.append((iid, order_no, section_id))
@@ -2073,7 +2071,7 @@ def _assign_payload(body: dict, partial: bool) -> dict:
         data["audience_id"] = audience_id
     for field in ("requirements", "must_do", "optional", "answer_policy", "note"):
         if field in body:
-            data[field] = None if body[field] is None else _text(body[field])
+            data[field] = _optional_string(body[field], field)
     for field in ("plan_date", "due_date"):
         if field in body:
             data[field] = _check_date(body[field], field)
@@ -2334,7 +2332,7 @@ def usage_create(req):
 
     purpose = _enum(body.get("purpose") or "class", USAGE_PURPOSES, "purpose")
 
-    assignment_id = body.get("assignment_id") or None
+    assignment_id = _optional_id(body.get("assignment_id"), "assignment_id")
     if assignment_id:
         assignment = db.one("SELECT * FROM assignment WHERE id = ?", (assignment_id,))
         if assignment is None:
@@ -2402,7 +2400,7 @@ def usage_update(req):
             raise ApiError(404, "not_found", f"使用对象 {audience_id} 不存在")
         data["audience_id"] = audience_id
     if "assignment_id" in body:
-        assignment_id = body["assignment_id"] or None
+        assignment_id = _optional_id(body["assignment_id"], "assignment_id")
         if assignment_id and db.one("SELECT id FROM assignment WHERE id = ?",
                                      (assignment_id,)) is None:
             raise ApiError(404, "not_found", f"出题任务 {assignment_id} 不存在")
@@ -2488,7 +2486,7 @@ def _feedback_payload(body: dict, partial: bool) -> dict:
         data["stat_date"] = _check_date(body["stat_date"], "stat_date")
     for field in ("common_errors", "effect", "suggestion", "stat_scope", "level"):
         if field in body:
-            data[field] = None if body[field] is None else _text(body[field])
+            data[field] = _optional_string(body[field], field)
     return data
 
 

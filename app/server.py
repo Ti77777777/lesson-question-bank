@@ -153,8 +153,14 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get('Sec-Fetch-Site') == 'cross-site':
                 return self._send(*json_response({'error':{'code':'origin','message':'拒绝跨站写入请求'}},403))
 
-        if path.startswith("/files/") and self.command in ("GET", "HEAD"):
-            return self._serve_file(path[len("/files/"):])
+        if path.startswith("/files/"):
+            if self.command in ("GET", "HEAD"):
+                return self._serve_file(path[len("/files/"):])
+            self.close_connection = True
+            return self._send(*json_response({"error": {"code": "method", "message": "附件仅支持读取"}}, 405),
+                              headers={"Allow": "GET, HEAD", "Connection": "close"})
+        if self.command == "HEAD" and path.startswith("/api/"):
+            return self._send(*json_response({"error": {"code": "method", "message": "请使用对应的 API 请求方法"}}, 405))
 
         if self.command in ("GET", "HEAD") and not path.startswith("/api/"):
             return self._serve_static(path)
@@ -165,7 +171,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             return self._send(*json_response({'error':{'code':'body_size','message':'请求长度无效'}},400))
-        limit = 4096 if path.startswith('/files/') else 512*1024*1024 if path == '/api/backups/import' else 50*1024*1024 if path == '/api/ai/files' else 70*1024*1024 if '/files' in path else 4*1024*1024
+        limit = 512*1024*1024 if path == '/api/backups/import' else 50*1024*1024 if path == '/api/ai/files' else 70*1024*1024 if '/files' in path else 4*1024*1024
         if length < 0 or length > limit or self.headers.get('Transfer-Encoding'):
             self.close_connection = True
             return self._send(*json_response({'error':{'code':'body_size','message':'请求超过允许大小或格式不受支持'}},413))
@@ -177,9 +183,6 @@ class Handler(BaseHTTPRequestHandler):
         if len(raw) != length:
             self.close_connection = True
             return self._send(*json_response({'error':{'code':'bad_body','message':'请求内容未完整传输'}},400))
-
-        if path.startswith("/files/"):
-            return self._send(*json_response({"error": {"code": "method", "message": "附件仅支持读取"}}, 405))
 
         for method, regex, fn, _pattern in ROUTES:
             if method != self.command:
@@ -212,10 +215,10 @@ class Handler(BaseHTTPRequestHandler):
                 {"error": {"code": "not_found", "message": f"没有这个接口：{self.command} {path}"}}, 404))
         return self._serve_static(path)
 
-    def _send(self, status: int, ctype: str, payload: bytes, *, headers=None):
+    def _send(self, status: int, ctype: str, payload: bytes, *, headers=None, length=None):
         self.send_response(status)
         self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Content-Length", str(len(payload) if length is None else length))
         self.send_header("Cache-Control", "no-store")
         safe_headers = {'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN',
                         'Content-Security-Policy': "frame-ancestors 'self'", 'Referrer-Policy': 'no-referrer',
@@ -254,9 +257,13 @@ class Handler(BaseHTTPRequestHandler):
                        'Content-Security-Policy': "sandbox; default-src 'none'; frame-ancestors 'self'"}
         if ctype.startswith("text/"):
             ctype += "; charset=utf-8"
-        self._send(200, ctype, target.read_bytes(), headers=headers)
+        if self.command == "HEAD":
+            self._send(200, ctype, b"", headers=headers, length=target.stat().st_size)
+        else:
+            self._send(200, ctype, target.read_bytes(), headers=headers)
 
     do_GET = _dispatch
+    do_HEAD = _dispatch
     do_POST = _dispatch
     do_PATCH = _dispatch
     do_PUT = _dispatch

@@ -15,6 +15,10 @@ class PreviewTest(unittest.TestCase):
         out=preview(r'选择图象。\qbankimage[scale=.5]{assets/AST000215.png}继续',12)
         self.assertIn('【题图】',out);self.assertNotIn('qbankimage',out);self.assertNotIn('AST000',out)
 
+    def test_tex_variants_use_preview_markers(self):
+        raw = r'导语 \qbankimage {assets/题图.png} \begin{tabular*}{\linewidth}{cc} A&B \end{tabular*}'
+        self.assertEqual(preview(raw), '导语 【题图】 【表格】')
+
     def test_display_and_parenthesized_math_are_atomic(self):
         for token in [r'\[x^2+2x+1=0\]',r'\(x^2+2x+1=0\)',r'$$x^2+2x+1=0$$']:
             with self.subTest(token=token):

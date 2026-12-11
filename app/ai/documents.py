@@ -2,13 +2,13 @@ import json
 import os
 import subprocess
 import sys
-import hashlib
 import uuid
 import math
 import threading
 from functools import lru_cache
 from pathlib import Path
 from app import db
+from app.ai.document_tool import source_digest
 
 def runtime():
     override=os.environ.get('QBANK_DOCUMENT_PYTHON')
@@ -71,11 +71,7 @@ def prepare(file_id):
 
 @lru_cache(maxsize=32)
 def _source_digest(source, size, modified, changed):
-    digest = hashlib.sha256()
-    with source.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
+    return source_digest(source)
 
 
 def _prepare(file_id):
