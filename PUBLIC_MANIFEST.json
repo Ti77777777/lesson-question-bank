@@ -372,8 +372,8 @@
       "sha256": "d16b1af05b425384bcb37269ddb2bcab66e584379d9cbaf38b47129bd357ff2c"
     },
     "app/static/polish.css": {
-      "bytes": 46792,
-      "sha256": "a7cce6b68c1f6fead2c49da6695ef49579f2b87ce3fe59dcab588092704d956e"
+      "bytes": 54692,
+      "sha256": "574b7e548c75dfda17cf0cfce17c401258929edb1584d9b64df4a2ca1a21e9b2"
     },
     "app/static/style.css": {
       "bytes": 91251,
@@ -384,8 +384,8 @@
       "sha256": "9179ed13e2f25a0020b6847add7ac2ce46032e0888948e6523d54defe3508d9b"
     },
     "CHANGELOG.md": {
-      "bytes": 64474,
-      "sha256": "7b8085ec6e2c2d9dced2470ccf43ff0bf14cb587119ee17d0046075a17430a5f"
+      "bytes": 66047,
+      "sha256": "852d0941e13459dd797611d9cc8423e9d22c040c56ab59d47cae4f5a962c6c14"
     },
     "data/schema.sql": {
       "bytes": 23385,
@@ -544,8 +544,8 @@
       "sha256": "87673f5edbff7aab51c3f145446128ea48226eb1e6d0b7e670e108708929ba44"
     },
     "package.json": {
-      "bytes": 194,
-      "sha256": "dcbdb19f2bfb532875a319694adf90b4a4c44c9e07da881b19a59483a8745ca2"
+      "bytes": 195,
+      "sha256": "f9353b01c1b5bc37b5c8c5fc18c79a8dcaac4436bb5f651a1140df299fbe00b0"
     },
     "README.md": {
       "bytes": 5747,
