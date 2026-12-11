@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { searchConditions, savedSearchUrl } from '../app/static/lib/saved-searches.js';
+import { jobDetailStamp } from '../app/static/pages/ai.js';
 import { normalBox } from '../app/static/lib/region-editor.js';
 
 test('saved searches omit paging but retain exclusions, grade and correction status',()=>{
@@ -14,4 +15,13 @@ test('empty saved search restores an unfiltered search page',()=>assert.equal(sa
 test('dragging backwards or beyond page edges yields normalized coordinates',()=>{
   assert.deepEqual(normalBox([.8,.9],[.2,.1]),[.2,.1,.8,.9]);
   assert.deepEqual(normalBox([-.2,.1],[1.3,1.4]),[0,.1,1,1]);
+});
+
+test('AI task polling observes late changes to question details', () => {
+  const question = {id: 'AIQ1', state: 'ready', current_revision: 1};
+  const data = {job: {id: 'AIJ1', state: 'completed'}, questions: [question]};
+  for (const changed of [{error: {message: '等待教师确认'}},
+    {quality_state: 'needs_review'}, {adopted_version_id: 'QV1'}]) {
+    assert.notEqual(jobDetailStamp(data), jobDetailStamp({...data, questions: [{...question, ...changed}]}));
+  }
 });

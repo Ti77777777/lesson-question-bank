@@ -2464,7 +2464,7 @@ FEEDBACK_FIELDS = ("usage_id", "common_errors", "actual_minutes", "effect", "sug
 def _feedback_payload(body: dict, partial: bool) -> dict:
     data: dict = {}
     if "usage_id" in body:
-        usage_id = body["usage_id"] or None
+        usage_id = _optional_id(body["usage_id"], "usage_id")
         if usage_id:
             if db.one("SELECT id FROM usage_log WHERE id = ?", (usage_id,)) is None:
                 raise ApiError(404, "not_found", f"使用记录 {usage_id} 不存在")
@@ -2478,10 +2478,10 @@ def _feedback_payload(body: dict, partial: bool) -> dict:
         if size is None or size == "":
             data["sample_size"] = None
         else:
-            try:
-                data["sample_size"] = int(size)
-            except (TypeError, ValueError):
-                raise ApiError(400, "bad_field", "sample_size 必须是整数")
+            size = _order(size, "sample_size")
+            if size < 0:
+                raise ApiError(400, "bad_field", "sample_size 不能小于 0")
+            data["sample_size"] = size
     if "stat_date" in body:
         data["stat_date"] = _check_date(body["stat_date"], "stat_date")
     for field in ("common_errors", "effect", "suggestion", "stat_scope", "level"):

@@ -92,6 +92,21 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(build._parse_pages("Output written on student.xdv\n(3 pages, 99 bytes).\n"), 3)
         self.assertIsNone(build._parse_pages("Missing reference [41]"))
 
+    def test_asset_destination_accepts_only_supported_ids_and_extensions(self):
+        self.assertEqual(exbook.asset_dest({'id': 'AST_1-a', 'rel_path': 'assets/图像.JPG'}), 'assets/AST_1-a.JPG')
+        for invalid in ({'rel_path': 'assets/a.png'}, {'id': [], 'rel_path': 'assets/a.png'},
+                        {'id': 'AST 1', 'rel_path': 'assets/a.png'},
+                        {'id': 'AST1', 'rel_path': 'assets/a.txt'}, {'id': 'AST1', 'rel_path': 'assets/no-extension'}):
+            with self.subTest(asset=invalid):
+                self.assertIsNone(exbook.asset_dest(invalid))
+        self.assertEqual(exbook.asset_targets({'section_assets': [{'id': [], 'rel_path': 'assets/a.png'}]}), [])
+
+    def test_short_hints_keep_commands_at_end_or_before_formula(self):
+        for hint in (r'\noindent $x+1$', r'角度为30\textdegree',
+                     r'先填\blankline', r'先求导\par $f(x)>0$'):
+            with self.subTest(hint=hint):
+                self.assertEqual(exbook._cut_safely(hint, 24), hint)
+
     def test_requested_student_hints_are_distinct_from_copied_teacher_notes(self):
         snap = build.make_snapshot(self.cid)
         version = next(iter(snap['question_versions'].values()))['version']

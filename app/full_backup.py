@@ -53,6 +53,7 @@ def allowed(name):
 def create():
     if not LOCK.acquire(blocking=False):raise ApiError(409,'busy','正在创建备份，请稍后再试')
     temporary = None
+    published = False
     try:
         bid='QB-'+uuid.uuid4().hex;target=folder()/(bid+'.zip')
         temporary = target.with_suffix('.tmp')
@@ -66,15 +67,18 @@ def create():
                 with closing(sqlite3.connect(db.DB_PATH)) as src,closing(sqlite3.connect(snapshot)) as dest:src.backup(dest)
                 paths = []
                 # Reference data from the current database, including legacy layouts.
-                for sql in ('SELECT rel_path FROM source_file', 'SELECT rel_path FROM asset',
-                            'SELECT rel_path FROM import_batch'):
-                    for row in conn.execute(sql):
-                        if row[0]:
-                            path = db.abs_path(row[0])
-                            if path.is_file():
-                                paths.append(path)
-                            if path.is_file() and sql.endswith('import_batch'):
-                                paths.extend(p for p in path.parent.rglob('*') if p.is_file())
+                for sql in ('SELECT rel_path FROM source_file', 'SELECT rel_path FROM asset'):
+                    paths.extend(db.abs_path(row[0]) for row in conn.execute(sql) if row[0])
+                imports = db.ROOT / 'imports'
+                for row in conn.execute('SELECT rel_path FROM import_batch'):
+                    if not row[0]:
+                        continue
+                    path = db.abs_path(row[0])
+                    parent = path.parent.resolve()
+                    if (parent != imports and parent.is_relative_to(imports)
+                            and path.resolve().is_relative_to(parent) and path.is_file()):
+                        paths.extend(p for p in parent.rglob('*')
+                                     if p.is_file() and p.resolve().is_relative_to(parent))
                 for name in ('app', 'templates'):
                     paths.extend(p for p in (db.ROOT / name).rglob('*') if p.is_file())
                 releases = db.store_dir('releases')
@@ -113,9 +117,16 @@ def create():
                               'original_root':str(db.ROOT.resolve()),'files':files,
                               'credentials_included':False,'questions':conn.execute('SELECT count(*) FROM question WHERE merged_into IS NULL').fetchone()[0]}
                     z.writestr('manifest.json',json.dumps(manifest,ensure_ascii=False,indent=2))
+                size = temporary.stat().st_size
+                temporary.replace(target)
+                published = True
                 db.audit('full_backup','system',bid,{'files':len(files)})
-        temporary.replace(target)
-        return {'id':bid,'bytes':target.stat().st_size,'created_at':manifest['created_at'],'files':len(files),'questions':manifest['questions']}
+            published = False  # Both the archive and its audit row are committed.
+        return {'id':bid,'bytes':size,'created_at':manifest['created_at'],'files':len(files),'questions':manifest['questions']}
+    except Exception:
+        if published:
+            target.unlink(missing_ok=True)
+        raise
     finally:
         if temporary:
             temporary.unlink(missing_ok=True)

@@ -13,6 +13,12 @@ const TYPE={single:'单选',multi:'多选',blank:'填空',solve:'解答'};
 const rich=t=>`<div data-rich>${esc(t||'')}</div>`;
 const json=t=>JSON.stringify(t,null,2);
 
+export function jobDetailStamp({job, source_document, questions}) {
+  const {id,title,state,stage,progress,counts,error,budget,usage} = job;
+  return json([id,title,state,stage,progress,counts,error,budget,usage,source_document,
+    questions.map(q => [q.id,q.state,q.current_revision,q.error,q.quality_state,q.adopted_version_id])]);
+}
+
 export default async function mount(root,ctx){
   let selected=ctx.query.job||'', detail=null, selectedQ='', files=[], busy=false, disposed=false;
   root.classList.add('ai-page');
@@ -68,9 +74,7 @@ export default async function mount(root,ctx){
     const jobId = selected;
     const data=await api(`/api/ai/jobs/${encodeURIComponent(jobId)}`);if(disposed||!ctx.current()||ticket!==refreshRevision||jobId!==selected)return;
     // Keep text selections and open editor stable while an unrelated question finishes.
-    const {id,title,state,stage,progress,counts,error,budget,usage} = data.job;
-    const stamp=json([id,title,state,stage,progress,counts,error,budget,usage,
-                      data.source_document,data.questions.map(q=>[q.id,q.state,q.current_revision])]);
+    const stamp = jobDetailStamp(data);
     if(force||detail?.stamp!==stamp){detail={...data,stamp};renderDetail();}
   }
   function renderDetail(){

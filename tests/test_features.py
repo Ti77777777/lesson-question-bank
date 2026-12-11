@@ -266,6 +266,59 @@ class FeatureTest(unittest.TestCase):
             self.assertNotEqual(copy/'data/qbank.db',db.DB_PATH)
         self.assertEqual(db.scalar('PRAGMA quick_check'),'ok')
 
+    def test_backup_only_walks_referenced_import_batch_directory(self):
+        with full_backup.workspace_temp(ROOT/'build') as tmp, patch.object(db, 'ROOT', tmp):
+            fixtures = ('run.py', 'data/schema.sql', 'imports/batch/plan.json', 'imports/batch/result.json',
+                        'imports/root.json', 'imports/other/plan.json', 'output/unrelated.txt')
+            for name in fixtures:
+                path = tmp/name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('fixture', encoding='utf-8')
+            with db.transaction() as conn:
+                for path in ('run.py', 'imports/root.json', 'imports/batch/plan.json'):
+                    conn.execute("INSERT INTO import_batch(id,rel_path,created_at) VALUES(?,?,?)",
+                                 (db.next_id(conn, 'IMP'), path, db.now()))
+            result = full_backup.create()
+            manifest = full_backup.inspect(full_backup.archive(result['id']))
+            self.assertEqual({name for name in manifest['files'] if name.startswith(('imports/', 'output/'))},
+                             {'imports/batch/plan.json', 'imports/batch/result.json'})
+
+    def test_backup_failure_leaves_no_success_record_or_archive(self):
+        with full_backup.workspace_temp(ROOT/'build') as tmp, patch.object(db, 'ROOT', tmp):
+            before = db.scalar("SELECT count(*) FROM audit_log WHERE action='full_backup'")
+            with patch.object(Path, 'replace', side_effect=OSError('publish failed')):
+                with self.assertRaisesRegex(OSError, 'publish failed'):
+                    full_backup.create()
+            with patch.object(db, 'audit', side_effect=RuntimeError('audit failed')):
+                with self.assertRaisesRegex(RuntimeError, 'audit failed'):
+                    full_backup.create()
+            self.assertEqual(db.scalar("SELECT count(*) FROM audit_log WHERE action='full_backup'"), before)
+            self.assertEqual(list(full_backup.folder().iterdir()), [])
+            result = full_backup.create()
+            self.assertTrue(full_backup.archive(result['id']).is_file())
+            self.assertEqual(db.scalar("SELECT count(*) FROM audit_log WHERE action='full_backup'"), before+1)
+
+    def test_feedback_rejects_invalid_usage_and_sample_sizes(self):
+        created = self.call('/api/feedback', {'sample_size': '2'})['feedback']
+        url = '/api/feedback/' + created['id']
+        for body in ({'usage_id': ['USG000001']}, {'sample_size': -1}, {'sample_size': 10**20},
+                     {'sample_size': 2.5}, {'sample_size': True}):
+            with self.subTest(body=body):
+                self.call('/api/feedback', body, status=400)
+                self.call(url, body, method='PATCH', status=400)
+        self.assertEqual(db.scalar('SELECT sample_size FROM feedback WHERE id=?', (created['id'],)), 2)
+        cleared = self.call(url, {'sample_size': None, 'usage_id': ''}, method='PATCH')['feedback']
+        self.assertIsNone(cleared['sample_size'])
+        self.assertIsNone(cleared['usage_id'])
+
+    def test_occurrence_numeric_labels_preserve_large_values_as_text(self):
+        qid = self.call('/api/questions', {'qtype':'solve', 'stem':'验证题号'})['question']['id']
+        big = 10**20 + 1
+        row = self.call('/api/occurrences', {'question_id': qid, 'pending': 1, 'qno': big, 'print_page': 8})
+        self.assertEqual((row['qno'], row['print_page']), (str(big), '8'))
+        updated = self.call('/api/occurrences/' + row['id'], {'qno': '2（下）', 'print_page': big}, method='PATCH')
+        self.assertEqual((updated['qno'], updated['print_page']), ('2（下）', str(big)))
+
     def test_invalid_version_json_and_collection_numbers_do_not_commit(self):
         body = {'qtype': 'solve', 'stem': '验证错误输入不会改变题库'}
         for invalid in ({'material_refs': [{}]}, {'subquestions': [None]}, {'teaching': []}):

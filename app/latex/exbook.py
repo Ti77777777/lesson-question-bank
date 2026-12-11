@@ -162,11 +162,17 @@ def _header(text: str, limit: int = 20) -> str:
 # ---------------------------------------------------------------- 素材
 def asset_dest(asset: dict) -> str | None:
     """素材在构建目录里的相对路径，如 assets/AST000001.png。"""
-    rel = (asset or {}).get("rel_path") or ""
-    if not rel:
+    if not isinstance(asset, dict):
         return None
-    suffix = Path(rel).suffix or ".png"
-    return "assets/%s%s" % (asset.get("id"), suffix)
+    identity, rel = asset.get("id"), asset.get("rel_path")
+    if not isinstance(identity, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", identity):
+        return None
+    if not isinstance(rel, str) or not rel:
+        return None
+    suffix = Path(rel).suffix
+    if suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".pdf"}:
+        return None
+    return f"assets/{identity}{suffix}"
 
 
 def asset_targets(snapshot: dict) -> list[tuple[dict, str, str]]:
@@ -177,9 +183,11 @@ def asset_targets(snapshot: dict) -> list[tuple[dict, str, str]]:
     assets = [asset for entry in entries(snapshot) for asset in entry.get("assets") or []]
     assets.extend(snapshot.get("section_assets") or [])
     for asset in assets:
-        aid = asset.get("id")
         dest = asset_dest(asset)
-        if aid and aid not in seen and dest:
+        if not dest:
+            continue
+        aid = asset["id"]
+        if aid not in seen:
             seen.add(aid)
             out.append((asset, dest, asset.get("rel_path")))
     return out
@@ -379,7 +387,8 @@ def _cut_safely(text: str, limit: int) -> str:
             if not token:
                 break
             i += token.end()
-            pending_argument = bool(re.fullmatch(r'\\[A-Za-z]+', token[0]))
+            pending_argument = bool(re.fullmatch(r'\\[A-Za-z]+', token[0])
+                                    and text[i:].lstrip().startswith(('{', '[')))
         else:
             char = text[i]
             if char == '$':
@@ -460,11 +469,10 @@ def _item_block(snapshot: dict, item: dict, version: str, number: int,
     for asset in entry.get("assets") or []:
         if teaching.get('asset_placement') == 'inline':
             continue
-        aid = asset.get("id")
         dest = asset_dest(asset)
         if not dest:
             continue
-        if available is not None and aid not in available:
+        if available is not None and asset["id"] not in available:
             continue
         parts.append("\\imgin[0.5]{%s}{%s}" % ("", dest))
 
@@ -506,8 +514,8 @@ def _map_inline_images(body, assets, available):
     if available is None:
         return body
     from app.ai.contracts import IMAGE_COMMAND
-    images = {asset.get("rel_path"): asset_dest(asset)
-              for asset in assets or [] if asset.get("id") in available}
+    images = {asset["rel_path"]: dest for asset in assets or []
+              if (dest := asset_dest(asset)) and asset["id"] in available}
     images.update({dest: dest for dest in list(images.values()) if dest})
 
     def replace_image(match):

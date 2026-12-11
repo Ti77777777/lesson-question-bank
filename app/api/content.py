@@ -550,13 +550,17 @@ def _occurrence_fields(occ):
         value = occ.get(field)
         if value is not None and not isinstance(value, (str, int, float)):
             raise ApiError(400, "bad_field", f"{field} 必须是文本或数字")
+        if isinstance(value, (int, float)):
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ApiError(400, "bad_field", f"{field} 必须是有限数字")
+            occ[field] = str(value)
 
 
 def _insert_occurrence(conn, qid: str, version_id: str, occ: dict, ts: str) -> str:
     """写一条出处。source 为空时必须 pending=1（出处待确认）。"""
-    occ = {} if occ is None else occ
-    if not isinstance(occ, dict):
+    if occ is not None and not isinstance(occ, dict):
         raise ApiError(400, "bad_field", "occurrence 必须是对象")
+    occ = dict(occ or {})
     _occurrence_fields(occ)
     source_id = _optional_id(occ.get("source_id"), "source_id")
     pending = 1 if _text(occ.get("pending")).lower() in ("1", "true", "yes", "y") else 0
