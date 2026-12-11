@@ -275,7 +275,8 @@ class FeatureTest(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('fixture', encoding='utf-8')
             with db.transaction() as conn:
-                for path in ('run.py', 'imports/root.json', 'imports/batch/plan.json'):
+                for path in ('run.py', 'imports/root.json', 'imports/batch/plan.json',
+                             'imports/batch/result.json', 'imports/invalid\x00/plan.json'):
                     conn.execute("INSERT INTO import_batch(id,rel_path,created_at) VALUES(?,?,?)",
                                  (db.next_id(conn, 'IMP'), path, db.now()))
             result = full_backup.create()
@@ -292,11 +293,25 @@ class FeatureTest(unittest.TestCase):
             with patch.object(db, 'audit', side_effect=RuntimeError('audit failed')):
                 with self.assertRaisesRegex(RuntimeError, 'audit failed'):
                     full_backup.create()
+            with patch.object(full_backup.shutil, 'rmtree', side_effect=OSError('workspace cleanup failed')):
+                with self.assertRaisesRegex(OSError, 'workspace cleanup failed'):
+                    full_backup.create()
             self.assertEqual(db.scalar("SELECT count(*) FROM audit_log WHERE action='full_backup'"), before)
             self.assertEqual(list(full_backup.folder().iterdir()), [])
             result = full_backup.create()
             self.assertTrue(full_backup.archive(result['id']).is_file())
             self.assertEqual(db.scalar("SELECT count(*) FROM audit_log WHERE action='full_backup'"), before+1)
+
+    def test_backup_remains_available_when_temp_file_cleanup_fails(self):
+        with full_backup.workspace_temp(ROOT/'build') as tmp, patch.object(db, 'ROOT', tmp):
+            before = db.scalar("SELECT count(*) FROM audit_log WHERE action='full_backup'")
+            with patch.object(Path, 'replace', side_effect=OSError('publish failed')), patch.object(
+                    Path, 'unlink', side_effect=PermissionError('temporary file is locked')):
+                with self.assertRaisesRegex(PermissionError, 'temporary file is locked'):
+                    full_backup.create()
+            self.assertFalse(full_backup.LOCK.locked())
+            self.assertEqual(db.scalar("SELECT count(*) FROM audit_log WHERE action='full_backup'"), before)
+            self.assertTrue(full_backup.archive(full_backup.create()['id']).is_file())
 
     def test_feedback_rejects_invalid_usage_and_sample_sizes(self):
         created = self.call('/api/feedback', {'sample_size': '2'})['feedback']
@@ -316,6 +331,7 @@ class FeatureTest(unittest.TestCase):
         big = 10**20 + 1
         row = self.call('/api/occurrences', {'question_id': qid, 'pending': 1, 'qno': big, 'print_page': 8})
         self.assertEqual((row['qno'], row['print_page']), (str(big), '8'))
+        self.call('/api/occurrences/' + row['id'], {'qno': True}, method='PATCH', status=400)
         updated = self.call('/api/occurrences/' + row['id'], {'qno': '2（下）', 'print_page': big}, method='PATCH')
         self.assertEqual((updated['qno'], updated['print_page']), ('2（下）', str(big)))
 

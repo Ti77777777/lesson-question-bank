@@ -103,7 +103,8 @@ class LayoutTest(unittest.TestCase):
 
     def test_short_hints_keep_commands_at_end_or_before_formula(self):
         for hint in (r'\noindent $x+1$', r'角度为30\textdegree',
-                     r'先填\blankline', r'先求导\par $f(x)>0$'):
+                     r'先填\blankline', r'先求导\par $f(x)>0$',
+                     r'\noindent [0,1) 单调', r'先看图\linebreak[2]'):
             with self.subTest(hint=hint):
                 self.assertEqual(exbook._cut_safely(hint, 24), hint)
 

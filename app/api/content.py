@@ -548,7 +548,7 @@ def _occurrence_fields(occ):
     for field in ("print_page", "qno"):
         # Keep numeric page and question labels accepted by older clients.
         value = occ.get(field)
-        if value is not None and not isinstance(value, (str, int, float)):
+        if value is not None and type(value) not in (str, int, float):
             raise ApiError(400, "bad_field", f"{field} 必须是文本或数字")
         if isinstance(value, (int, float)):
             if isinstance(value, float) and not math.isfinite(value):

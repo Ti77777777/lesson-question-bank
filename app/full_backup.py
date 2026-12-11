@@ -58,10 +58,10 @@ def create():
         bid='QB-'+uuid.uuid4().hex;target=folder()/(bid+'.zip')
         temporary = target.with_suffix('.tmp')
         build=db.store_dir('build');build.mkdir(parents=True,exist_ok=True)
-        with workspace_temp(build) as tmp:
-            snapshot=Path(tmp)/'qbank.db'
-            # Hold the write lock while an independent reader snapshots SQLite and files.
-            with db.transaction() as conn:
+        # Hold the write lock while an independent reader snapshots SQLite and files.
+        with db.transaction() as conn:
+            with workspace_temp(build) as tmp:
+                snapshot=tmp/'qbank.db'
                 if conn.execute("SELECT 1 FROM ai_job WHERE state IN ('running','queued')").fetchone() or conn.execute("SELECT 1 FROM ai_step_run WHERE state='running'").fetchone():
                     raise ApiError(409,'running','请先暂停 AI 任务并等待当前请求结束，再创建完整备份')
                 with closing(sqlite3.connect(db.DB_PATH)) as src,closing(sqlite3.connect(snapshot)) as dest:src.backup(dest)
@@ -69,16 +69,26 @@ def create():
                 # Reference data from the current database, including legacy layouts.
                 for sql in ('SELECT rel_path FROM source_file', 'SELECT rel_path FROM asset'):
                     paths.extend(db.abs_path(row[0]) for row in conn.execute(sql) if row[0])
-                imports = db.ROOT / 'imports'
+                imports = db.ROOT.resolve() / 'imports'
+                batches = set()
                 for row in conn.execute('SELECT rel_path FROM import_batch'):
-                    if not row[0]:
+                    if not row[0] or '\x00' in row[0]:
                         continue
                     path = db.abs_path(row[0])
-                    parent = path.parent.resolve()
+                    try:
+                        parent = path.parent.resolve()
+                        resolved = path.resolve()
+                    except (OSError, RuntimeError, ValueError):
+                        continue
+                    # Only traverse the batch path recorded in the database.
                     if (parent != imports and parent.is_relative_to(imports)
-                            and path.resolve().is_relative_to(parent) and path.is_file()):
-                        paths.extend(p for p in parent.rglob('*')
-                                     if p.is_file() and p.resolve().is_relative_to(parent))
+                            and resolved == parent / path.name
+                            and parent == path.parent.absolute() and path.is_file()):
+                        batches.add(parent)
+                for parent in batches:
+                    paths.extend(p for p in parent.rglob('*')
+                                 if p.is_file() and not p.is_symlink()
+                                 and p.resolve().is_relative_to(parent))
                 for name in ('app', 'templates'):
                     paths.extend(p for p in (db.ROOT / name).rglob('*') if p.is_file())
                 releases = db.store_dir('releases')
@@ -117,20 +127,21 @@ def create():
                               'original_root':str(db.ROOT.resolve()),'files':files,
                               'credentials_included':False,'questions':conn.execute('SELECT count(*) FROM question WHERE merged_into IS NULL').fetchone()[0]}
                     z.writestr('manifest.json',json.dumps(manifest,ensure_ascii=False,indent=2))
-                size = temporary.stat().st_size
-                temporary.replace(target)
-                published = True
-                db.audit('full_backup','system',bid,{'files':len(files)})
-            published = False  # Both the archive and its audit row are committed.
+            size = temporary.stat().st_size
+            temporary.replace(target)
+            published = True
+            db.audit('full_backup','system',bid,{'files':len(files)})
         return {'id':bid,'bytes':size,'created_at':manifest['created_at'],'files':len(files),'questions':manifest['questions']}
     except Exception:
         if published:
             target.unlink(missing_ok=True)
         raise
     finally:
-        if temporary:
-            temporary.unlink(missing_ok=True)
-        LOCK.release()
+        try:
+            if temporary:
+                temporary.unlink(missing_ok=True)
+        finally:
+            LOCK.release()
 
 
 def inspect(path):

@@ -17,5 +17,9 @@
   {"source": "$f\\prime_1^2(x)+f\\prime_1(x)$", "expected": "${f^{\\prime}}_1^2(x)+{f^{\\prime}}_1(x)$"},
   {"source": "$x^2′″+f_a^b′+f_{a+b}′^2$", "expected": "$x^2\\prime\\prime\\prime{}+f_a^b\\prime{}+{f_{a+b}^{\\prime}}^2$"},
   {"source": "$\\left(x+(1+y)\\right)′^2$", "expected": "${\\left(x+(1+y)\\right)^{\\prime}}^2$"},
-  {"source": "$\\frac{1}{x}′^2+\\sqrt{x}′_1$", "expected": "${\\frac{1}{x}^{\\prime}}^2+{\\sqrt{x}^{\\prime}}_1$"}
+  {"source": "$\\frac{1}{x}′^2+\\sqrt{x}′_1$", "expected": "${\\frac{1}{x}^{\\prime}}^2+{\\sqrt{x}^{\\prime}}_1$"},
+  {"source": "$\\sqrt[3]{x}′^2$", "expected": "${\\sqrt[3]{x}^{\\prime}}^2$"},
+  {"source": "$\\frac{1}{x′}′^2+F(x′)′^2$", "expected": "${\\frac{1}{x^{\\prime}}^{\\prime}}^2+F{(x^{\\prime})^{\\prime}}^2$"},
+  {"source": "$\\left\\{x′\\right\\}′^2$", "expected": "${\\left\\{x^{\\prime}\\right\\}^{\\prime}}^2$"},
+  {"source": "$A_{[0,1)}′^2$", "expected": "${A_{[0,1)}^{\\prime}}^2$"}
 ]

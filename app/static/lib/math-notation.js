@@ -11,11 +11,18 @@ const GROUP_COMMANDS = new Map(
 
 function atomStart(tokens, end) {
   const token = tokens[end][0];
+  if (tokens[end - 1]?.[0] === String.raw`\right`) {
+    let depth = 1;
+    for (let i = end - 2; i >= 0; i--) {
+      if (tokens[i][0] === String.raw`\right`) depth++;
+      else if (tokens[i][0] === String.raw`\left` && --depth === 0) return i;
+    }
+  }
   if (CLOSERS.has(token)) {
     const stack = [token];
     for (let i = end - 1; i >= 0; i--) {
       const current = tokens[i][0];
-      if (CLOSERS.has(current)) stack.push(current);
+      if (CLOSERS.has(current) && (token !== '}' || current === '}')) stack.push(current);
       else if (current === CLOSERS.get(stack.at(-1))) {
         stack.pop();
         if (!stack.length) return tokens[i - 1]?.[0] === String.raw`\left` ? i - 1 : i;
@@ -26,6 +33,10 @@ function atomStart(tokens, end) {
 }
 
 function compoundStart(tokens, base) {
+  if (tokens[base - 1]?.[0] === ']') {
+    const index = atomStart(tokens, base - 1);
+    if (index > 0 && tokens[index - 1][0] === String.raw`\sqrt`) return index - 1;
+  }
   for (const arity of [1, 2]) {
     if (base < 1) break;
     if (GROUP_COMMANDS.get(tokens[base - 1][0]) === arity) return base - 1;
@@ -40,8 +51,8 @@ function symbols(value) {
   value = value.replace(/[−－＋＝＜＞]/g, c => ({'−':'-','－':'-','＋':'+','＝':'=','＜':'<','＞':'>'}[c]));
   if (!/\\prime|[′″]/.test(value)) return value;
   const tokens = [...value.matchAll(/\\[A-Za-z]+|\\[\s\S]|[^\s]/g)];
-  const out = [];
-  let offset = 0, i = 0;
+  const edits = [];
+  let i = 0;
   while (i < tokens.length) {
     if (!PRIMES.has(tokens[i][0])) {
       i++;
@@ -64,15 +75,20 @@ function symbols(value) {
     }
     if (base !== null && tokens[base][0] === '{') base = compoundStart(tokens, base) ?? base;
     const primes = String.raw`\prime`.repeat(count);
-    if (base === null || hasSuperscript || tokens[base].index < offset) {
-      const original = value.slice(primeStart, primeEnd);
-      out.push(value.slice(offset, primeStart), /[′″]/.test(original) ? primes + '{}' : original);
-    } else {
-      const start = tokens[base].index;
-      const expression = value.slice(start, primeStart).trimEnd() + '^{' + primes + '}';
-      out.push(value.slice(offset, start), SCRIPTS.has(tokens[i]?.[0]) ? '{' + expression + '}' : expression);
+    if (base === null || hasSuperscript) {
+      if (/[′″]/.test(value.slice(primeStart, primeEnd))) edits.push([primeStart, primeEnd, primes + '{}']);
+      continue;
     }
-    offset = primeEnd;
+    const scripted = SCRIPTS.has(tokens[i]?.[0]);
+    if (scripted) edits.push([tokens[base].index, tokens[base].index, '{']);
+    const previous = tokens[first - 1];
+    edits.push([previous.index + previous[0].length, primeEnd, '^{' + primes + '}' + (scripted ? '}' : '')]);
+  }
+  const out = [];
+  let offset = 0;
+  for (const [start, end, replacement] of edits.sort((a, b) => a[0] - b[0])) {
+    out.push(value.slice(offset, start), replacement);
+    offset = end;
   }
   return out.join('') + value.slice(offset);
 }

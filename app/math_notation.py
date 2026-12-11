@@ -31,11 +31,20 @@ _GROUP_COMMANDS = {r'\frac': 2, r'\dfrac': 2, r'\tfrac': 2, r'\binom': 2,
 def _atom_start(tokens, end):
     """Locate the last atom, including a balanced group when present."""
     token = tokens[end][0]
+    if end > 0 and tokens[end - 1][0] == r'\right':
+        depth = 1
+        for i in range(end - 2, -1, -1):
+            if tokens[i][0] == r'\right':
+                depth += 1
+            elif tokens[i][0] == r'\left':
+                depth -= 1
+                if not depth:
+                    return i
     if token in _CLOSERS:
         stack = [token]
         for i in range(end - 1, -1, -1):
             current = tokens[i][0]
-            if current in _CLOSERS:
+            if current in _CLOSERS and (token != '}' or current == '}'):
                 stack.append(current)
             elif current == _CLOSERS[stack[-1]]:
                 stack.pop()
@@ -47,8 +56,11 @@ def _atom_start(tokens, end):
 
 
 def _compound_start(tokens, base):
-    # Braced macro arguments belong to their command, like a subscript belongs
-    # to its base. Do not put the derivative inside the last argument.
+    # Braced macro arguments belong to their command, like a subscript belongs to its base.
+    if base > 0 and tokens[base - 1][0] == ']':
+        index = _atom_start(tokens, base - 1)
+        if index and tokens[index - 1][0] == r'\sqrt':
+            return index - 1
     for arity in (1, 2):
         if base < 1:
             break
@@ -67,8 +79,8 @@ def _symbols(value):
     if not re.search(r'\\prime|[′″]', value):
         return value
     tokens = list(_MATH_TOKEN.finditer(value))
-    out = []
-    offset = i = 0
+    edits = []
+    i = 0
     while i < len(tokens):
         if tokens[i][0] not in _PRIMES:
             i += 1
@@ -89,18 +101,26 @@ def _symbols(value):
             if compound is not None:
                 base = compound
         primes = r'\prime' * count
-        if base is None or has_superscript or tokens[base].start() < offset:
+        if base is None or has_superscript:
             # A standalone TeX prime after an existing superscript is valid.
             original = value[prime_start:prime_end]
-            out.extend((value[offset:prime_start], primes + '{}' if '′' in original or '″' in original else original))
-        else:
+            if '′' in original or '″' in original:
+                edits.append((prime_start, prime_end, primes + '{}'))
+            continue
+        scripted = i < len(tokens) and tokens[i][0] in _SCRIPTS
+        if scripted:
             start = tokens[base].start()
-            expression = value[start:prime_start].rstrip() + '^{' + primes + '}'
-            if i < len(tokens) and tokens[i][0] in _SCRIPTS:
-                expression = '{' + expression + '}'
-            out.extend((value[offset:start], expression))
-        offset = prime_end
-    return ''.join(out) + value[offset:]
+            edits.append((start, start, '{'))
+        edits.append((tokens[first - 1].end(), prime_end, '^{' + primes + '}' + ('}' if scripted else '')))
+
+    # Insertions at a base never replace its contents. Inner derivatives and
+    # enclosing derivatives can therefore be rewritten in the same pass.
+    pieces = []
+    offset = 0
+    for start, end, replacement in sorted(edits, key=lambda edit: edit[0]):
+        pieces.extend((value[offset:start], replacement))
+        offset = end
+    return ''.join(pieces) + value[offset:]
 
 
 def normalise_math_body(value):

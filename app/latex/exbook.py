@@ -167,7 +167,7 @@ def asset_dest(asset: dict) -> str | None:
     identity, rel = asset.get("id"), asset.get("rel_path")
     if not isinstance(identity, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", identity):
         return None
-    if not isinstance(rel, str) or not rel:
+    if not isinstance(rel, str) or not rel or '\x00' in rel:
         return None
     suffix = Path(rel).suffix
     if suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".pdf"}:
@@ -376,6 +376,7 @@ def _cut_safely(text: str, limit: int) -> str:
     images = {match.start(): match.end() for match in IMAGE_COMMAND.finditer(text)}
     depth = optional_depth = cut = i = 0
     pending_argument = False
+    optional_commands = {r"\linebreak"}
     while i < len(text) and i < limit:
         if i in spans:
             i = spans[i]
@@ -387,8 +388,9 @@ def _cut_safely(text: str, limit: int) -> str:
             if not token:
                 break
             i += token.end()
-            pending_argument = bool(re.fullmatch(r'\\[A-Za-z]+', token[0])
-                                    and text[i:].lstrip().startswith(('{', '[')))
+            following = text[i:].lstrip()[:1]
+            pending_argument = (following == '{' and bool(re.fullmatch(r'\\[A-Za-z]+', token[0]))
+                                or following == '[' and token[0] in optional_commands)
         else:
             char = text[i]
             if char == '$':
@@ -397,7 +399,7 @@ def _cut_safely(text: str, limit: int) -> str:
                 optional_depth += 1
             elif char == ']' and optional_depth:
                 optional_depth -= 1
-                pending_argument = True
+                pending_argument = text[i+1:].lstrip().startswith('{')
             elif char == '{':
                 pending_argument = False
                 depth += 1
@@ -409,7 +411,7 @@ def _cut_safely(text: str, limit: int) -> str:
             if depth == optional_depth == 0 and not pending_argument and char in '，。；;：:！？!?':
                 return text[:i].strip()
         next_char = text[i:].lstrip()[:1]
-        if depth == optional_depth == 0 and i <= limit and not pending_argument and next_char not in ("{", "["):
+        if depth == optional_depth == 0 and i <= limit and not pending_argument and next_char != "{":
             cut = i
     return text[:cut].strip()
 
