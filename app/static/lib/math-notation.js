@@ -1,10 +1,11 @@
 // Kept equivalent to app/math_notation.py; protected text remains verbatim.
 function symbols(value) {
   return value.replace(/[−－＋＝＜＞]/g,c=>({'−':'-','－':'-','＋':'+','＝':'=','＜':'<','＞':'>'}[c]))
-    .replace(/(?<![A-Za-z\\^])([A-Za-z\u0370-\u03ff]|\\(?:alpha|beta|gamma|delta|theta|phi|varphi|psi|omega))\s*((?:(?:\\prime\b|[′″])\s*)+)/g,(_,base,primes,offset,source)=>{
+    .replace(/(\\(?!prime\b)[A-Za-z]+|(?<![A-Za-z\\])[A-Za-z0-9\u0370-\u03ff]|[)}\]])\s*((?:(?:\\prime\b|[′″])\s*)+)/g,(_,base,primes,offset,source)=>{
       const count=(primes.match(/\\prime\b|′/g)||[]).length+(primes.match(/″/g)||[]).length*2;
       const derivative = base+'^{'+String.raw`\prime`.repeat(count)+'}';
-      return source[offset+_.length] === '^' ? '{'+derivative+'}' : derivative;
+      return ['^','_'].includes(source[offset+_.length]) && !')}]'.includes(base)
+        ? '{'+derivative+'}' : derivative;
     });
 }
 

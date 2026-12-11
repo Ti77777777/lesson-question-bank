@@ -95,8 +95,10 @@ def _as_int(value, field: str, low=None, high=None):
         return None
     try:
         num = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ApiError(400, "bad_field", f"字段 {field} 必须是整数")
+    if not -2**63 <= num < 2**63:
+        raise ApiError(400, "bad_field", f"字段 {field} 超出整数范围")
     if low is not None and num < low:
         raise ApiError(400, "bad_field", f"字段 {field} 不能小于 {low}")
     if high is not None and num > high:
@@ -467,6 +469,16 @@ def _detail(qid: str) -> dict:
 
 
 # ------------------------------------------------------------------ 写入构件
+def _optional_string(value, field):
+    if value is not None and not isinstance(value, str):
+        raise ApiError(400, "bad_field", f"{field} 必须是文本或空值")
+    return value
+
+
+def _optional_id(value, field):
+    return _text(_optional_string(value, field)) or None
+
+
 def _insert_solutions(conn, version_id: str, items, ts: str) -> list[str]:
     """在版本下批量写解法；同一版本内 is_primary 只允许一个。"""
     created: list[str] = []
@@ -483,7 +495,7 @@ def _insert_solutions(conn, version_id: str, items, ts: str) -> list[str]:
             is_primary = 0
         if is_primary:
             primary_done = True
-        order_no = item.get("order_no")
+        order_no = _as_int(item.get("order_no"), "order_no")
         if order_no is None:
             order_no = idx
         sid = db.next_id(conn, "SOL")
@@ -492,7 +504,7 @@ def _insert_solutions(conn, version_id: str, items, ts: str) -> list[str]:
             "conditions, is_primary, order_no, teacher_tip, created_at, updated_at) "
             "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             (sid, version_id, label, item.get("approach"), steps, item.get("conditions"),
-             is_primary, _as_int(order_no, "order_no"), item.get("teacher_tip"), ts, ts))
+             is_primary, order_no, item.get("teacher_tip"), ts, ts))
         for tid in (item.get("method_tags") or []):
             _link_solution_tag(conn, sid, tid, ts)
         created.append(sid)
@@ -517,7 +529,7 @@ def _link_solution_tag(conn, solution_id: str, tag_id: str, ts: str) -> None:
 def _insert_occurrence(conn, qid: str, version_id: str, occ: dict, ts: str) -> str:
     """写一条出处。source 为空时必须 pending=1（出处待确认）。"""
     occ = occ or {}
-    source_id = occ.get("source_id")
+    source_id = _optional_id(occ.get("source_id"), "source_id")
     pending = 1 if _text(occ.get("pending")).lower() in ("1", "true", "yes", "y") else 0
     if not source_id and not pending:
         raise ApiError(400, "bad_occurrence",
@@ -526,15 +538,21 @@ def _insert_occurrence(conn, qid: str, version_id: str, occ: dict, ts: str) -> s
                                   (source_id,)).fetchone() is None:
         raise ApiError(404, "not_found", f"资料 {source_id} 不存在")
 
-    file_id = occ.get("source_file_id")
+    file_id = _optional_id(occ.get("source_file_id"), "source_file_id")
     if file_id:
         row = conn.execute("SELECT source_id FROM source_file WHERE id = ?",
                            (file_id,)).fetchone()
         if row is None:
             raise ApiError(404, "not_found", f"资料文件 {file_id} 不存在")
-        if source_id and row["source_id"] != source_id:
+        if row["source_id"] != source_id:
             raise ApiError(400, "bad_occurrence", f"文件 {file_id} 不属于资料 {source_id}")
 
+    if version_id and not conn.execute(
+            "SELECT 1 FROM question_version WHERE id=? AND question_id=?", (version_id, qid)).fetchone():
+        raise ApiError(400, "version_mismatch", "题目版本不存在或不属于所选题目")
+    screenshot = _optional_id(occ.get("screenshot_asset_id"), "screenshot_asset_id")
+    if screenshot and not conn.execute("SELECT 1 FROM asset WHERE id=?", (screenshot,)).fetchone():
+        raise ApiError(404, "not_found", "截图素材不存在")
     oid = db.next_id(conn, "OCC")
     conn.execute(
         "INSERT INTO occurrence(id, question_id, question_version_id, source_id, "
@@ -543,7 +561,7 @@ def _insert_occurrence(conn, qid: str, version_id: str, occ: dict, ts: str) -> s
         "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (oid, qid, version_id, source_id, file_id,
          _as_int(occ.get("pdf_page"), "pdf_page"),
-         occ.get("print_page"), occ.get("qno"), occ.get("screenshot_asset_id"),
+         occ.get("print_page"), occ.get("qno"), screenshot,
          occ.get("raw_text"), occ.get("ocr_tool"), occ.get("ocr_at"),
          occ.get("ocr_suspect"), pending, occ.get("note"), ts))
     return oid
@@ -577,7 +595,7 @@ def _insert_question_tags(conn, qid: str, tags, ts: str) -> None:
 
 def _validate_version_fields(fields):
     for field, element_type in (("material_refs", str), ("answer_keys", str),
-                                ("subquestions", dict)):
+                                ("subquestions", dict), ("options", dict)):
         value = fields.get(field)
         if value is not None and (not isinstance(value, list) or
                                   any(not isinstance(item, element_type) for item in value)):
@@ -728,13 +746,18 @@ def inbox_update(req):
                   "file_rel_path", "source_hint", "question_id"):
         if field in data:
             sets.append(f"{field} = ?")
-            params.append(data.get(field))
+            params.append(_optional_id(data[field], field) if field == "question_id"
+                          else _optional_string(data[field], field))
     if not sets:
         raise ApiError(400, "no_change", "没有可修改的字段")
     sets.append("updated_at = ?")
     params.append(db.now())
     params.append(item["id"])
     with db.transaction() as conn:
+        if "question_id" in data:
+            qid = _optional_id(data["question_id"], "question_id")
+            if qid:
+                _question_or_404(qid)
         conn.execute(f"UPDATE inbox_item SET {', '.join(sets)} WHERE id = ?", params)
         db.audit("update_inbox_item", "inbox_item", item["id"],
                  {k: v for k, v in data.items()
@@ -853,8 +876,13 @@ def source_update(req):
             value=_text(data[field])
             if value and value not in allowed:raise ApiError(400,'bad_field',label+'无效')
             data[field]=value or None
-    if "kind" in data and _text(data["kind"]) not in SOURCE_KINDS:
-        raise ApiError(400, "bad_field", "kind 取值不合法")
+    if "kind" in data:
+        data["kind"] = _text(data["kind"])
+        if data["kind"] not in SOURCE_KINDS:
+            raise ApiError(400, "bad_field", "kind 取值不合法")
+    for field in fields:
+        if field in data:
+            _optional_string(data[field], field)
     sets = [f"{f} = ?" for f in fields if f in data]
     params = [data[f] for f in fields if f in data]
     if not sets:
@@ -1391,7 +1419,7 @@ def solution_create(req):
         raise ApiError(400, "missing_field", "解法缺少 steps")
     ts = db.now()
     with db.transaction() as conn:
-        order_no = data.get("order_no")
+        order_no = _as_int(data.get("order_no"), "order_no")
         if order_no is None:
             order_no = (conn.execute(
                 "SELECT COALESCE(MAX(order_no), -1) + 1 AS n FROM solution "
@@ -1445,6 +1473,10 @@ def solution_update(req):
                 value = _as_int(value, "order_no")
                 if value is None:
                     raise ApiError(400, "bad_field", "order_no 不能为空")
+            if field not in ("is_primary", "order_no"):
+                value = _optional_string(value, field)
+                if field in ("label", "steps") and not _text(value):
+                    raise ApiError(400, "bad_field", f"{field} 不能为空")
             params.append(value)
     if not sets:
         raise ApiError(400, "no_change", "没有可修改的字段")
@@ -1592,7 +1624,8 @@ def tag_update(req):
             raise ApiError(400, "bad_field", "标签不能以自己为父节点")
         _tag_or_404(data["parent_id"])
     if "name" in data:
-        name = _text(data["name"])
+        name = _text(_optional_string(data["name"], "name"))
+        data["name"] = name
         if not name:
             raise ApiError(400, "bad_field", "标签名不能为空")
         dup = db.one("SELECT id FROM tag WHERE dimension = ? AND name = ? AND id <> ?",
@@ -1601,7 +1634,7 @@ def tag_update(req):
             raise ApiError(409, "duplicate_tag", f"同维度下已有同名标签：{dup['id']}",
                            {"tag_id": dup["id"]})
     sets = [f"{f} = ?" for f in fields if f in data]
-    params = [data[f] for f in fields if f in data]
+    params = [_optional_string(data[f], f) for f in fields if f in data]
     if not sets:
         raise ApiError(400, "no_change", "没有可修改的字段")
     params.append(tag["id"])

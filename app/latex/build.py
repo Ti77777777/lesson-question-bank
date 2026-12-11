@@ -141,8 +141,8 @@ def _run(cmd: list[str], cwd: Path, env: dict) -> tuple[int, str]:
 
 
 _PAGE_PATTERNS = (
-    re.compile(r"(\d+)\s+pages?\b"),                 # xdvipdfmx: student.pdf: 6 pages
-    re.compile(r"Output written on .*?\((\d+) pages?"),  # xelatex: Output written on … (6 pages
+    re.compile(r"^\s*Output written on [^\r\n]*?\((\d+) pages?\b", re.M),
+    re.compile(r"^\s*[^\r\n]*?\.pdf:\s*(\d+)\s+pages?\b", re.M),
 )
 
 
@@ -283,9 +283,19 @@ def _is_fingerprint(fragment: str) -> bool:
     return True
 
 
-def _leak_check(snapshot: dict, sources: str) -> tuple[str, list[str]]:
+def _leak_check(snapshot: dict, sources: str,
+                available: set[str] | None = None) -> tuple[str, list[str]]:
     """学生版源码全文核对：答案/解法首段若出现即判泄露。"""
     hits: list[str] = []
+    from app.snapshots import entry_for_item
+
+    # Ignore each rendered hint line once, including its owned formatting.
+    for item in snapshot.get("items") or []:
+        entry = entry_for_item(snapshot, item)
+        hint = exbook._student_hint(item, entry.get("version") or {})
+        if hint:
+            hint = exbook._map_inline_images(hint, entry.get("assets"), available)
+            sources = sources.replace(exbook._normalise_body(hint), '', 1)
     sources = _normalise_fingerprint(sources)
     for entry in entries(snapshot):
         qid = (entry.get("question") or {}).get("id") or "未知题目"
@@ -550,7 +560,7 @@ def _build(snapshot: dict, options: dict, action: str, archive: Path | None = No
     # 学生版防泄露：核对学生版源码（student.tex 与其引用的 body.tex）
     student_source = (work / "student.tex").read_text(encoding="utf-8") + \
                      body_student
-    leak, hits = _leak_check(snapshot, student_source)
+    leak, hits = _leak_check(snapshot, student_source, available)
     checks["leak"] = leak
     if hits:
         checks["warnings"] = (["学生版疑似泄露：" + hit for hit in hits] +

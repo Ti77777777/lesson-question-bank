@@ -57,6 +57,25 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(build._leak_check(snap, '\n'.join((
             out, 'PRIVATE_' + '{ANALYSIS}')))[0], 'leaked')
 
+    def test_requested_student_hints_are_distinct_from_copied_teacher_notes(self):
+        snap = build.make_snapshot(self.cid)
+        version = next(iter(snap['question_versions'].values()))['version']
+        version['teaching'] = {
+            'key_step': r'先求函数 $f′(x)$ 的零点然后按区间讨论符号',
+            'probe': '请观察分段函数零点分布再论证单调性①',
+            'pitfalls': '解析专用文字用于检验学生版没有显示教师讲评'}
+        for level in ('keyword', 'method', 'full'):
+            with self.subTest(level=level):
+                snap['items'][0]['hint_level'] = level
+                body = exbook.render_body(snap, snap['options'], 'student')
+                self.assertIn(r'\hinttext{', body)
+                self.assertEqual(build._leak_check(snap, body)[0], 'clean')
+                self.assertEqual(build._leak_check(
+                    snap, body + version['teaching']['pitfalls'])[0], 'leaked')
+                teaching_key = 'probe' if level == 'full' else 'key_step'
+                self.assertEqual(build._leak_check(
+                    snap, body + version['teaching'][teaching_key])[0], 'leaked')
+
     def test_saved_layout_drives_snapshot_and_student_export(self):
         cfg = {'options': {'cover': False, 'title': '新标题', 'options_layout': 'vertical'}, 'items': {self.iid: {'space_mm': 45, 'page_break_before': True, 'keep_together': True}}}
         api_layout.save(req({'cid': self.cid}, cfg))

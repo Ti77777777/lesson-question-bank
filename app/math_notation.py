@@ -19,14 +19,15 @@ def math_spans(value):
 
 
 TEXT = re.compile(r'\\(?:text(?:normal|rm|bf|it)?|textrm|textbf|textit|operatorname)\s*\{')
-PRIMES = re.compile(r'(?<![A-Za-z\\^])([A-Za-z\u0370-\u03ff]|\\(?:alpha|beta|gamma|delta|theta|phi|varphi|psi|omega))\s*((?:(?:\\prime\b|[′″])\s*)+)')
+PRIMES = re.compile(
+    r'(\\(?!prime\b)[A-Za-z]+|(?<![A-Za-z\\])[A-Za-z0-9\u0370-\u03ff]|[)}\]])\s*((?:(?:\\prime\b|[′″])\s*)+)')
 
 
 def _symbols(value):
     def derivative(match):
         count = len(re.findall(r'\\prime\b|′', match[2])) + match[2].count('″') * 2
         primes = r'\prime' * count
-        if value[match.end():].startswith('^'):
+        if value[match.end():].startswith(('^', '_')) and match[1] not in ')}]':
             return '{' + match[1] + '^{' + primes + '}}'
         return match[1] + '^{' + primes + '}'
     return PRIMES.sub(derivative, value.translate(str.maketrans('−－＋＝＜＞', '--+=<>')))

@@ -91,7 +91,7 @@ def smart_quotes(text) -> str:
 
 def plain(text) -> str:
     """元信息（标题、页眉、座右铭等）：转义 + 中文引号。"""
-    return latex_escape(smart_quotes(text))
+    return latex_escape(smart_quotes(re.sub(r"[\r\n]+", " ", str(text or "")).strip()))
 
 
 def _num(value) -> str:
@@ -99,6 +99,9 @@ def _num(value) -> str:
     try:
         number = float(value)
     except (TypeError, ValueError):
+        return "0"
+    from math import isfinite
+    if not isfinite(number):
         return "0"
     from decimal import Decimal
     return format(Decimal("%g" % number), "f")
@@ -214,6 +217,11 @@ def _options_latex(options, layout="auto") -> str | None:
         text = (opt.get("text") if isinstance(opt, dict) else opt) or ""
         texts.append(str(text).strip())
     texts = [t for t in texts if t != ""]
+    if not texts:
+        return None
+    if layout == "horizontal" and len(texts) > 1:
+        cells = ["%s.~%s" % (chr(65 + i), value) for i, value in enumerate(texts)]
+        return r"\par\noindent " + r"\hfill ".join(cells) + r"\par"
     if layout == "vertical":
         return "\\par " + "\\par ".join("%s.~%s" % (chr(65+i), text) for i, text in enumerate(texts))
     if len(texts) == 4:
@@ -357,7 +365,10 @@ def _cut_safely(text: str, limit: int) -> str:
     from app.math_notation import math_spans
     text = text.strip()
     spans = {start: end for start, end, *_ in math_spans(text)}
+    if re.search(r'\\(?:begin|end)\b', text):
+        return text if len(text) <= limit else ""
     depth = cut = i = 0
+    pending_argument = False
     while i < len(text) and i < limit:
         if i in spans:
             i = spans[i]
@@ -366,18 +377,23 @@ def _cut_safely(text: str, limit: int) -> str:
             if not token:
                 break
             i += token.end()
+            pending_argument = bool(re.fullmatch(r'\\[A-Za-z]+', token[0]))
         else:
             char = text[i]
             if char == '$':
                 break
             if char == '{':
+                pending_argument = False
                 depth += 1
+            elif not char.isspace() and char != '}':
+                pending_argument = False
             elif char == '}':
                 depth -= 1
             i += 1
             if depth == 0 and char in '，。；;：:！？!?':
                 return text[:i].strip()
-        if depth == 0 and i <= limit:
+        next_char = text[i:].lstrip()[:1]
+        if depth == 0 and i <= limit and not pending_argument and next_char not in ("{", "["):
             cut = i
     return text[:cut].strip()
 
@@ -401,6 +417,14 @@ def _hint_latex(item: dict, version: dict) -> str | None:
     if text[-1] not in "。？！?!；;":
         text += "。"
     return "\\hinttext{" + text + "}"
+
+
+def _student_hint(item: dict, version: dict) -> str | None:
+    hint = _hint_latex(item, version)
+    if hint:
+        # 左对齐短提示，并禁止在题干与提示之间分页。
+        return r"\par\nopagebreak[4]{\small\raggedright " + hint + r"\par}"
+    return None
 
 
 def _item_block(snapshot: dict, item: dict, version: str, number: int,
@@ -453,10 +477,9 @@ def _item_block(snapshot: dict, item: dict, version: str, number: int,
         parts.append(str(teaching['question_tail']))
 
     if version == "student":
-        hint = _hint_latex(item, qversion)
+        hint = _student_hint(item, qversion)
         if hint:
-            # 短句强制两端对齐会 Underfull，提示行左对齐；并禁止在题干与提示之间分页
-            parts.append("\\par\\nopagebreak[4]{\\small\\raggedright " + hint + "\\par}")
+            parts.append(hint)
         space = item.get("space_mm")
         if space:
             # 留白走模板的 \answerspace：左侧淡色竖线标出书写区边界。
@@ -469,12 +492,15 @@ def _item_block(snapshot: dict, item: dict, version: str, number: int,
     parts.append("\\par")
     if item.get("keep_together"):
         parts.append("\\end{samepage}")
-    body = "\n".join(parts)
+    return _map_inline_images("\n".join(parts), entry.get("assets"), available)
+
+
+def _map_inline_images(body, assets, available):
     if available is None:
         return body
     from app.ai.contracts import IMAGE_COMMAND
     images = {asset.get("rel_path"): asset_dest(asset)
-              for asset in entry.get("assets") or [] if asset.get("id") in available}
+              for asset in assets or [] if asset.get("id") in available}
     images.update({dest: dest for dest in list(images.values()) if dest})
 
     def replace_image(match):
@@ -518,6 +544,7 @@ def render_body(snapshot: dict, options: dict | None, version: str,
         snapshot = dict(snapshot, options=options)
     out: list[str] = []
     counter = 0
+    intro_assets = [asset for asset, _, _ in asset_targets(snapshot)] if available is not None else []
     for section, items in _blocks(snapshot):
         section_break = bool(items and items[0].get('page_break_before') and counter > 0)
         if section_break:
@@ -525,7 +552,7 @@ def render_body(snapshot: dict, options: dict | None, version: str,
         out.append("\\section{%s}" % plain(" ".join(str(section.get("title") or "未命名分节").split())))
         intro = str(section.get("intro") or "").strip()
         if intro:
-            out.append(intro)
+            out.append(_map_inline_images(intro, intro_assets, available))
             out.append("\\par")
         if (section.get("kind") or "question") != "question" or not items:
             continue
@@ -539,7 +566,10 @@ def render_body(snapshot: dict, options: dict | None, version: str,
                 item = dict(item, page_break_before=False)
             out.append(_item_block(snapshot, item, version, counter, available))
         out.append("\\end{qitems}")
-    body = "\n".join(out).rstrip() + "\n"
+    return _normalise_body("\n".join(out).rstrip() + "\n")
+
+
+def _normalise_body(body: str) -> str:
     # Circled labels emitted by OCR/AI are absent from the template's Latin
     # font on some Windows machines. Draw the labels with TeX instead.
     for number in range(1,21):

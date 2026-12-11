@@ -37,7 +37,8 @@ def validate(value, require_model=True):
     url = cfg['base_url']
     if not isinstance(url, str) or len(url) > 500: raise ValueError('接口地址无效')
     try:
-        parts = urlsplit(url.strip()); port = parts.port
+        url = url.strip()
+        parts = urlsplit(url); port = parts.port
     except ValueError: raise ValueError('接口地址无效') from None
     if not parts.hostname or parts.username or parts.password or parts.query or parts.fragment or any(c.isspace() for c in url):
         raise ValueError('接口地址须为不含账号、密钥、查询参数或片段的 Base URL')

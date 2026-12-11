@@ -6,6 +6,7 @@ import hashlib
 import uuid
 import math
 import threading
+from functools import lru_cache
 from pathlib import Path
 from app import db
 
@@ -68,6 +69,15 @@ def prepare(file_id):
         return _prepare(file_id)
 
 
+@lru_cache(maxsize=32)
+def _source_digest(source, size, modified, changed):
+    digest = hashlib.sha256()
+    with source.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def _prepare(file_id):
     row=db.one('SELECT * FROM source_file WHERE id=?',(file_id,))
     if not row:raise ValueError('原文件不存在')
@@ -75,11 +85,8 @@ def _prepare(file_id):
     if not source.is_relative_to(db.ROOT.resolve()):raise ValueError('来源路径超出项目')
     directory=db.store_dir('build')/'_ai'/'documents'/file_id
     cached=directory/'manifest.json'
-    digest = hashlib.sha256()
-    with source.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    sha = digest.hexdigest()
+    stat = source.stat()
+    sha = _source_digest(source, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
     result=None
     if cached.exists():
         try:

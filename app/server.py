@@ -165,7 +165,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             return self._send(*json_response({'error':{'code':'body_size','message':'请求长度无效'}},400))
-        limit = 512*1024*1024 if path == '/api/backups/import' else 50*1024*1024 if path == '/api/ai/files' else 70*1024*1024 if '/files' in path else 4*1024*1024
+        limit = 4096 if path.startswith('/files/') else 512*1024*1024 if path == '/api/backups/import' else 50*1024*1024 if path == '/api/ai/files' else 70*1024*1024 if '/files' in path else 4*1024*1024
         if length < 0 or length > limit or self.headers.get('Transfer-Encoding'):
             self.close_connection = True
             return self._send(*json_response({'error':{'code':'body_size','message':'请求超过允许大小或格式不受支持'}},413))
@@ -288,8 +288,12 @@ def main():
     for i, a in enumerate(sys.argv):
         if a == "--port" and i + 1 < len(sys.argv):
             port = int(sys.argv[i + 1])
-    create_app()
     httpd = LocalHTTPServer(("127.0.0.1", port), Handler)
+    try:
+        create_app()
+    except Exception:
+        httpd.server_close()
+        raise
     url = f"http://127.0.0.1:{port}/"
     print(f"题库系统已启动：{url}")
     print("按 Ctrl+C 停止。")

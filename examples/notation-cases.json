@@ -8,5 +8,8 @@
   {"source":"正文 f\\prime、2026-10-30 和 −2；$f\\prime(x)$","expected":"正文 f\\prime、2026-10-30 和 −2；$f^{\\prime}(x)$"},
   {"source":"$$A\\prime+B\\prime$$","expected":"$$A^{\\prime}+B^{\\prime}$$"},
   {"source":"\\(y\\prime=−x\\)","expected":"\\(y^{\\prime}=-x\\)"},
-  {"source":"$f(x)<g(x)$","expected":"$f(x)<g(x)$"}
+  {"source":"$f(x)<g(x)$","expected":"$f(x)<g(x)$"},
+  {"source":"$f′_1^2(x)$","expected":"$\u007bf^{\\prime}\u007d_1^2(x)$"},
+  {"source":"$A_1′+A_{1}′+(x+1)′$","expected":"$A_1^{\\prime}+A_{1}^{\\prime}+(x+1)^{\\prime}$"},
+  {"source":"$\\Gamma′+\\Delta′+\\lambda′$","expected":"$\\Gamma^{\\prime}+\\Delta^{\\prime}+\\lambda^{\\prime}$"}
 ]

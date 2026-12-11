@@ -144,7 +144,7 @@ class AITest(unittest.TestCase):
             self.assertTrue(result['ok'])
             provider.call(j,None,'test','system','JSON',max_tokens=100)
             self.assertEqual(request.call_count,1)
-            provider.invalidate_response(j, 'test')
+            provider.invalidate_response(result)
             provider.call(j,None,'test','system','JSON',max_tokens=100)
             self.assertEqual(request.call_count,2)
         with db.transaction() as conn:conn.execute('UPDATE ai_batch SET max_cost_micro=1001 WHERE id=(SELECT batch_id FROM ai_job WHERE id=?)',(j,))
@@ -153,6 +153,36 @@ class AITest(unittest.TestCase):
         self.assertEqual(db.one('SELECT state FROM ai_job WHERE id=?',(j,))['state'],'paused')
         self.call('/api/ai/jobs/'+j+'/control',{'action':'resume','budget_cny':3})
         self.assertEqual(db.one('SELECT state FROM ai_job WHERE id=?',(j,))['state'],'queued')
+
+    def test_solve_and_review_retries_skip_only_invalid_receipts(self):
+        question = self.call('/api/questions', {'qtype':'blank','stem':'求 $1+1$。'})['question']['id']
+        job_id = self.call('/api/ai/jobs', {'question_ids':[question],'budget_cny':2,
+                                          'auto_accept':False})['job_ids'][0]
+
+        def response(value):
+            return {'choices':[{'finish_reason':'stop','message':{'content':json.dumps(value)}}],
+                    'usage':{'prompt_tokens':4,'completion_tokens':5}}
+
+        def dispatch():
+            with db.transaction() as conn:
+                conn.execute("UPDATE ai_job SET state='running' WHERE id=?", (job_id,))
+            worker.run_job(db.one('SELECT * FROM ai_job WHERE id=?', (job_id,)))
+
+        with patch.object(provider, '_request', side_effect=map(response, ({}, SOLVE, {}, REVIEW))) as mock:
+            dispatch()
+            self.assertEqual(self.call('/api/ai/jobs/'+job_id)['job']['state'], 'partial')
+            self.call('/api/ai/jobs/'+job_id+'/control', {'action':'retry'})
+            dispatch()
+            self.assertEqual(self.call('/api/ai/jobs/'+job_id)['job']['state'], 'partial')
+            self.call('/api/ai/jobs/'+job_id+'/control', {'action':'retry'})
+            dispatch()
+            self.assertEqual(self.call('/api/ai/jobs/'+job_id)['job']['state'], 'completed')
+            self.assertEqual(mock.call_count, 4)
+        receipts = db.all_('SELECT stage,state,actual_cost_micro FROM ai_step_run WHERE job_id=? ORDER BY id',
+                           (job_id,))
+        self.assertEqual([(r['stage'], r['state']) for r in receipts],
+                         [('solve','failed'),('solve','completed'),('review','failed'),('review','completed')])
+        self.assertTrue(all(r['actual_cost_micro'] > 0 for r in receipts))
 
     def test_06_dpapi_key_never_in_api_or_plaintext(self):
         if os.name!='nt':self.skipTest('DPAPI is Windows-only')

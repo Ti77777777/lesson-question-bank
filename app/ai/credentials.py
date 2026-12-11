@@ -2,6 +2,7 @@
 import ctypes
 import hashlib
 import os
+import uuid
 from pathlib import Path
 from app import db
 
@@ -43,9 +44,12 @@ def save_key(value, config=None):
     encrypted = _crypt(value.encode())
     path = credential_path(config)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix('.tmp')
-    tmp.write_bytes(encrypted)
-    tmp.replace(path)
+    tmp = path.with_suffix('.' + uuid.uuid4().hex + '.tmp')
+    try:
+        tmp.write_bytes(encrypted)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 def get_key(config=None):
     from app.ai import settings

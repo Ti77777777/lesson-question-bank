@@ -99,7 +99,8 @@ function renderTex(tex, display) {
   }
 }
 
-const MATH_RE = /\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g;
+// Consume escaped characters before looking for another opening delimiter.
+const MATH_RE = /\\\[((?:\\(?!\])[\s\S]|[^\\])*?)\\\]|\\\(((?:\\(?!\))[\s\S]|[^\\])*?)\\\)|\$\$((?:\\[\s\S]|(?!\$\$)[^\\])*?)\$\$|\$(?!\$)((?:\\[^\n]|[^$\\\n])+?)\$|\\[\s\S]/g;
 
 function segmentToHtml(raw) {
   raw = raw.replace(/\\begin\{center\}\s*/g, '').replace(/\s*\\end\{center\}/g, '')
@@ -111,6 +112,8 @@ function segmentToHtml(raw) {
   let match;
   MATH_RE.lastIndex = 0;
   while ((match = MATH_RE.exec(raw)) !== null) {
+    if (match[1] === undefined && match[2] === undefined &&
+        match[3] === undefined && match[4] === undefined) continue;
     out += esc(raw.slice(last, match.index)).replace(/\n/g, '<br>');
     const display = match[1] !== undefined || match[3] !== undefined;
     const tex = match[1] ?? match[2] ?? match[3] ?? match[4] ?? '';
@@ -124,7 +127,7 @@ function segmentToHtml(raw) {
 // 导入图片保持在原题干/选项/解析的位置，不把解析图额外塞进学生题面。
 export function richToHtml(raw) {
   const source = String(raw ?? '');
-  const blockRe = /\\begin\{tabular\}\{([|lcr\s]+)\}([\s\S]*?)\\end\{tabular\}|\\qbankimage\s*(?:\[[^\]]*\]\s*)?\{(assets\/[A-Za-z0-9_./-]+)\}/g;
+  const blockRe = /\\begin\{tabular\}\{([|lcr\s]+)\}([\s\S]*?)\\end\{tabular\}|\\qbankimage\s*(?:\[[^\]]*\]\s*)?\{(assets\/[\p{L}\p{N}_./-]+)\}/gu;
   let result = '';
   let last = 0;
   let match;
@@ -134,7 +137,8 @@ export function richToHtml(raw) {
       result += simpleTableToHtml(match[1], match[2]) ?? segmentToHtml(match[0]);
     } else {
       const path = match[3];
-      const safe = /^assets\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:png|jpe?g|webp)$/i.test(path);
+      const safe = /^assets\/(?:[\p{L}\p{N}_.-]+\/)*[\p{L}\p{N}_.-]+\.(?:png|jpe?g|webp)$/iu.test(path)
+        && !path.split('/').some(part => part === '.' || part === '..');
       result += safe
         ? `<img src="/files/${path.split('/').map(encodeURIComponent).join('/')}" alt="题目配图" loading="lazy" style="display:block;max-width:100%;max-height:460px;object-fit:contain;margin:10px auto;">`
         : esc(match[0]);

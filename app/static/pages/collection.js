@@ -399,11 +399,16 @@ export default async function mount(root, ctx) {
     }
   }
 
+  let checkRevision = 0;
   async function loadCheck() {
+    const ticket = ++checkRevision;
     try {
-      check = await api(`/api/collections/${encodeURIComponent(cid)}/check`);
+      const response = await api(`/api/collections/${encodeURIComponent(cid)}/check`);
+      if (!ctx.current() || ticket !== checkRevision) return;
+      check = response;
       renderCheck();
     } catch (err) {
+      if (!ctx.current() || ticket !== checkRevision) return;
       const el = $('#check-body', root);
       if (el) {
         el.innerHTML = `<div class="modal-error">${esc(err.message)}</div>`;

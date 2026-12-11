@@ -51,6 +51,8 @@ def apply_order(snap, order):
 def snapshot(cid, draft=None):
     snap = build.make_snapshot(cid)
     if draft is not None:
+        if not isinstance(draft, dict):
+            raise ApiError(400, "layout", "排版设置必须是对象")
         draft = dict(draft)
         order = draft.pop('order', None)
         ids = {i['id'] for i in snap['items']}
@@ -72,7 +74,7 @@ def snapshot(cid, draft=None):
 
 @get('/api/collections/{cid}/layout')
 def view(req):
-    with db.transaction():
+    with db.read_transaction():
         snap, saved = snapshot(req.params['cid'])
         stamp = current_revision(req.params['cid'])
         base_items = db.all_('SELECT id,space_mm,page_break_before FROM collection_item WHERE collection_id=?',

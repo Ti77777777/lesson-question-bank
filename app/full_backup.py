@@ -132,7 +132,11 @@ def inspect(path):
                 raise ValueError('备份包含不允许的路径')
             info=z.getinfo('manifest.json')
             if info.file_size>8*1024**2:raise ValueError('备份清单过大')
-            manifest=json.loads(z.read('manifest.json'))
+            with z.open(info) as stream:
+                manifest_bytes = stream.read(8 * 1024**2 + 1)
+            if len(manifest_bytes) > 8 * 1024**2:
+                raise ValueError('备份清单过大')
+            manifest = json.loads(manifest_bytes)
             if not isinstance(manifest,dict) or manifest.get('format')!='qbank-full-v1' or not isinstance(manifest.get('files'),dict):raise ValueError('备份格式无效')
             if not isinstance(manifest.get('created_at'),str) or type(manifest.get('questions')) is not int:raise ValueError('备份信息不完整')
             files=manifest['files']

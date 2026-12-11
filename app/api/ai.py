@@ -174,6 +174,8 @@ def control(req):
         j=dict(conn.execute('SELECT * FROM ai_job WHERE id=?',(j['id'],)).fetchone())
         if j['state'] in ('completed','cancelled'):
             raise ApiError(409,'finished','已完成或取消的任务不能变更状态；可在题目上单独重试')
+        if action == 'pause' and j['state'] not in ('running','queued'):
+            raise ApiError(409,'state','只有正在运行或排队的任务可以暂停')
         if action in ('resume','retry') and j['state'] in ('running','queued'):
             raise ApiError(409,'running','任务已排队或正在运行，请等待当前步骤完成')
         if action in ('resume','retry') and conn.execute("SELECT 1 FROM ai_step_run WHERE job_id=? AND state='running'",(j['id'],)).fetchone():raise ApiError(409,'request_running','当前AI请求还未返回，请稍后继续；暂停会在请求返回后生效')
@@ -187,6 +189,9 @@ def control(req):
             except (ValueError,TypeError):raise ApiError(400,'requests','调用次数上限无效')
             if not 1<=maximum<=3000:raise ApiError(400,'requests','调用次数上限应为1至3000')
             conn.execute('UPDATE ai_batch SET max_requests=? WHERE id=?',(maximum,j['batch_id']))
+        if action == 'retry':
+            conn.execute("UPDATE ai_question SET request_generation=request_generation+1 WHERE job_id=? AND state='failed'",
+                         (j['id'],))
         conn.execute('UPDATE ai_job SET state=?,error_json=NULL,updated_at=? WHERE id=?',(target,db.now(),j['id']))
         db.audit('ai_'+action,'ai_job',j['id'],{})
     return {'state':target}
@@ -228,6 +233,12 @@ def page_image(req):
     return 200,'image/png',Path(page['path']).read_bytes()
 
 
+def _validate_manual_source(source):
+    if not isinstance(source, dict) or source.get('continuation'):
+        contracts.fail('人工修订须提交完整的一道题')
+    contracts.question(source)
+
+
 @post('/api/ai/questions/{qid}/regions')
 def edit_regions(req):
     if req.body('confirmed') is not True:raise ApiError(400,'confirm','请核对所选区域只包含完整题面，没有答案与解析')
@@ -255,7 +266,7 @@ def edit_regions(req):
     edited=req.body('source')
     if edited is not None:
         if not isinstance(edited,dict):raise ApiError(400,'source','题面信息格式无效')
-        try:contracts.question(edited)
+        try:_validate_manual_source(edited)
         except provider.ProviderError as exc:error(exc)
         for key in ('stem', 'qtype', 'total_points'):
             source[key] = edited.get(key)
@@ -293,7 +304,7 @@ def edit_regions(req):
 @post('/api/ai/questions/{qid}/edit')
 def edit(req):
     source=req.body('source',required=True)
-    try:contracts.question(source)
+    try:_validate_manual_source(source)
     except provider.ProviderError as exc:error(exc)
     with db.transaction() as conn:
         row,job=_editable_question(conn,req.params['qid'])
@@ -303,7 +314,7 @@ def edit(req):
         # Editing text never grants access to arbitrary local files or changes the baseline.
         for k in ('figure_paths','statement_images','pages','material_refs'):source[k]=previous.get(k,[])
         source['refined']=True;source['manual_edited']=True
-        conn.execute("UPDATE ai_question SET source_json=?,state='recognized',solve_json=NULL,review_json=NULL,error_json=NULL,quality_state='pending',current_revision=current_revision+1 WHERE id=?",(db.dumps(source),row['id']))
+        conn.execute("UPDATE ai_question SET source_json=?,qtype=?,state='recognized',solve_json=NULL,review_json=NULL,error_json=NULL,quality_state='pending',current_revision=current_revision+1,request_generation=request_generation+1 WHERE id=?",(db.dumps(source),source['qtype'],row['id']))
         db.audit('ai_edit_source','ai_question',row['id'],{'new_revision':row['current_revision']+1})
     return {'ok':True,'revision':row['current_revision']+1}
 

@@ -5,8 +5,8 @@ from app.math_notation import math_spans
 
 def preview(text,limit=80):
     if not text:return ''
-    flat=re.sub(r'\\qbankimage(?:\[[^\]]*\])?\{[^}]*\}','【题图】',str(text))
-    flat=re.sub(r'\\begin\{tabular\}.*?\\end\{tabular\}','【表格】',flat,flags=re.S)
+    flat=re.sub(r'\\qbankimage\s*(?:\[[^\]]*\]\s*)?\{[^}]*\}','【题图】',str(text))
+    flat=re.sub(r'\\begin\s*\{tabular\*?\}.*?\\end\s*\{tabular\*?\}','【表格】',flat,flags=re.S)
     flat=re.sub(r'\s+',' ',flat).strip()
     if len(flat)<=limit:return flat
     out='';pos=0

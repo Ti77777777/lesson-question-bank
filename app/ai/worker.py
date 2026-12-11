@@ -7,6 +7,7 @@ import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from pathlib import Path
 from app import db
 from app.ai import adopt, contracts, documents, prompts, provider, layout, identity
@@ -69,20 +70,33 @@ def _region(job,qid,page,r,role,key,reference_regions):
     clean=role=='statement' and not any(_overlap(bbox,x['bbox']) for x in reference_regions) and not _answer_label(page,bbox)
     if role=='figure' and (any(_overlap(bbox,x['bbox']) for x in reference_regions) or _answer_label(page,bbox)):
         raise provider.ProviderError('reference_overlap','题图区域与原卷解答重叠，需要人工调整题面')
+    # Evidence keys include the revision so a stale crop cannot replace a newer edit.
+    revision = int(re.match(r'r(\d+)-', key)[1])
     target=db.store_dir('assets')/'ai'/job['id']/qid/(key+'.png')
     target.parent.mkdir(parents=True,exist_ok=True)
     documents.crop(page,bbox,target)
     relative=target.relative_to(db.ROOT).as_posix()
     with db.transaction() as conn:
+        current_revision(conn, {'id': qid, 'current_revision': revision})
         conn.execute('INSERT OR REPLACE INTO ai_evidence_region(id,ai_question_id,region_key,page_no,bbox_json,role,answer_free,rel_path) VALUES(?,?,?,?,?,?,?,?)',
           (db.next_id(conn,'AIE'),qid,key,page['page'],db.dumps(bbox),role,int(clean),relative))
     return relative,clean
+
+@contextmanager
+def validate_response(result):
+    try:
+        yield
+    except provider.ProviderError:
+        provider.invalidate_response(result)
+        raise
+
 
 def recognize(job):
     doc=documents.prepare(job['source_file_id'])
     identity.apply(job['source_file_id'],identity.extract(doc['pages'][0].get('text','')))
     config=unpack(db.one('SELECT config_json FROM ai_batch WHERE id=?',(job['batch_id'],)),'config_json')
     selected=config.get('pages') or [p['page'] for p in doc['pages']]
+    empty_responses = []
     for page in doc['pages']:
         if page['page'] not in selected:continue
         active(job['id']);progress(job['id'],'recognize',page=page['page'],pages=len(doc['pages']))
@@ -92,48 +106,43 @@ def recognize(job):
           [page['path']],max_tokens=16000,thinking=False)
         if page['page']==1:
             identity.apply(job['source_file_id'],identity.extract(page.get('text',''),result.get('title','')))
-        try:
+        with validate_response(result):
             entries = contracts.recognition_questions(result)
-        except provider.ProviderError:
-            provider.invalidate_response(job['id'], stage)
-            raise
-        reference_page=bool(re.search(r'参考答案|答案[与及和]?解析|参考解答|数学答案',str(result.get('title') or '')))
-        reference_page=reference_page or bool(entries and all(q.get('reference_regions') and not q.get('statement_regions') for q in entries))
-        reference_page=reference_page or page['page'] in unpack(job,'document_json').get('reference_pages',[])
-        # A page beginning with an unnumbered continuation is linked only to the
-        # immediately preceding question; retain that inference for teacher review.
-        for item in contracts.recognition_questions(result):
-            number=item.get('qno')
-            missing_number=not number or (isinstance(number,str) and number.strip().lower() in
-                ('待定','未知','不详','未识别','无法识别','未确定','unknown','n/a','?','？'))
-            if item.get('continuation') and missing_number:
-                previous=[]
-                for old in db.all_('SELECT * FROM ai_question WHERE job_id=? ORDER BY id',(job['id'],)):
-                    src=unpack(old,'source_json')
-                    # On a resumed job the same question may already include
-                    # this continuation page (or later ones). Link by presence
-                    # on the preceding page, not by the last recorded page.
-                    if page['page']-1 in src.get('pages',[]):previous.append(old)
-                if previous:
-                    item['qno']=previous[-1]['original_qno'];item['qtype']=previous[-1]['qtype']
-                    uncertainties=item.setdefault('uncertainties',[])
-                    contracts.items(uncertainties,'uncertainties',39)
-                    uncertainties.append('本页题号缺失或待定，参考解答按相邻页面衔接，待教师核对')
-        if reference_page:
-            for item in contracts.recognition_questions(result):
-                # A reference-only entry need not repeat the original stem/options.
-                # Link only a numbered item whose original statement already exists.
-                if item.get('reference_regions'):
-                    original=db.one('SELECT source_json FROM ai_question WHERE job_id=? AND question_key=?',(job['id'],str(item.get('qno','')).strip()))
-                    if original and unpack(original,'source_json').get('statement_images'):
-                        # Only reference fields on an identified answer page are used;
-                        # incomplete or guessed reprints must not replace the question.
-                        item.update(continuation=True,stem='',options=[],subquestions=[],figures=[],statement_regions=[])
-        try:
+            reference_page=bool(re.search(r'参考答案|答案[与及和]?解析|参考解答|数学答案',str(result.get('title') or '')))
+            reference_page=reference_page or bool(entries and all(q.get('reference_regions') and not q.get('statement_regions') for q in entries))
+            reference_page=reference_page or page['page'] in unpack(job,'document_json').get('reference_pages',[])
+            # A page beginning with an unnumbered continuation is linked only to the
+            # immediately preceding question; retain that inference for teacher review.
+            for item in entries:
+                number=item.get('qno')
+                missing_number=not number or (isinstance(number,str) and number.strip().lower() in
+                    ('待定','未知','不详','未识别','无法识别','未确定','unknown','n/a','?','？'))
+                if item.get('continuation') and missing_number:
+                    previous=[]
+                    for old in db.all_('SELECT * FROM ai_question WHERE job_id=? ORDER BY id',(job['id'],)):
+                        src=unpack(old,'source_json')
+                        # On a resumed job the same question may already include
+                        # this continuation page (or later ones). Link by presence
+                        # on the preceding page, not by the last recorded page.
+                        if page['page']-1 in src.get('pages',[]):previous.append(old)
+                    if previous:
+                        item['qno']=previous[-1]['original_qno'];item['qtype']=previous[-1]['qtype']
+                        uncertainties=item.setdefault('uncertainties',[])
+                        contracts.items(uncertainties,'uncertainties',39)
+                        uncertainties.append('本页题号缺失或待定，参考解答按相邻页面衔接，待教师核对')
+            if reference_page:
+                for item in entries:
+                    # A reference-only entry need not repeat the original stem/options.
+                    # Link only a numbered item whose original statement already exists.
+                    if item.get('reference_regions'):
+                        original=db.one('SELECT source_json FROM ai_question WHERE job_id=? AND question_key=?',(job['id'],str(item.get('qno','')).strip()))
+                        if original and unpack(original,'source_json').get('statement_images'):
+                            # Only reference fields on an identified answer page are used;
+                            # incomplete or guessed reprints must not replace the question.
+                            item.update(continuation=True,stem='',options=[],subquestions=[],figures=[],statement_regions=[])
             contracts.recognition(result)
-        except provider.ProviderError:
-            provider.invalidate_response(job['id'], stage)
-            raise
+        if not entries:
+            empty_responses.append(result)
         located=layout.locate(page,result['questions'])
         for item in result['questions']:
             active(job['id'])
@@ -158,12 +167,15 @@ def recognize(job):
                     source=dict(item);source.update(pages=[],statement_images=[],figure_paths=[])
                 # Only merge explicit continuation; duplicate question numbers are a human conflict.
                 elif not item.get('continuation'):
+                    provider.invalidate_response(result)
                     raise provider.ProviderError('duplicate_qno','同一文件题号重复：'+key+'。请分卷上传或指定页范围。')
                 else:
-                    merge_continuation(source,item)
-                    contracts.question(source)
+                    with validate_response(result):
+                        merge_continuation(source,item)
+                        contracts.question(source)
             else:
                 if item.get('continuation') and not item.get('stem'):
+                    provider.invalidate_response(result)
                     raise provider.ProviderError('orphan_continuation','选定页面含前页解答，但缺少原题：'+key)
                 source=dict(item);source.update(pages=[],statement_images=[],figure_paths=[])
                 with db.transaction() as conn:
@@ -183,6 +195,8 @@ def recognize(job):
             with db.transaction() as conn:
                 conn.execute('UPDATE ai_question SET source_json=? WHERE id=?',(db.dumps(source),qid))
     if not db.scalar('SELECT count(*) FROM ai_question WHERE job_id=?',(job['id'],)):
+        for result in empty_responses:
+            provider.invalidate_response(result)
         raise provider.ProviderError('no_questions','未识别到题目，请检查页范围或源文件')
     # Do not persist text/word arrays on API rows; they remain in the document cache.
     with db.transaction() as conn:
@@ -269,15 +283,16 @@ def process_question(job,row):
           '\n附件是已经分离的同一道题题面，按附件精确重录这一题。原题号为 '+row['original_qno']+
           '，整卷章节确定的题型为 '+source['qtype']+
           '。图中没有参考答案，不要补写reference。坐标相对这张题面截图。仅返回这一题。',clean,max_tokens=8000,thinking=False)
-        extracted = contracts.recognition_questions(extract)
-        if len(extracted)!=1 or str(extracted[0].get('qno'))!=row['original_qno'] or extracted[0].get('continuation'):
-            raise provider.ProviderError('question_identity','单题重录与原卷题号不一致，请检查题面分割')
-        refined=extracted[0]
-        refined['qno']=row['original_qno']
-        # A crop omits the single/multiple-choice section heading. Preserve that
-        # metadata from the full-page pass instead of guessing it again.
-        refined['qtype']=source['qtype']
-        contracts.question(refined)
+        with validate_response(extract):
+            extracted = contracts.recognition_questions(extract)
+            if len(extracted)!=1 or str(extracted[0].get('qno'))!=row['original_qno'] or extracted[0].get('continuation'):
+                raise provider.ProviderError('question_identity','单题重录与原卷题号不一致，请检查题面分割')
+            refined=extracted[0]
+            refined['qno']=row['original_qno']
+            # A crop omits the single/multiple-choice section heading. Preserve that
+            # metadata from the full-page pass instead of guessing it again.
+            refined['qtype']=source['qtype']
+            contracts.question(refined)
         # Section headings also supply points that are absent from isolated crops.
         if source.get('total_points') is not None and source['total_points']>0:
             refined['total_points']=source['total_points']
@@ -285,13 +300,17 @@ def process_question(job,row):
         source.setdefault('uncertainties',[]).extend(refined.get('uncertainties',[]))
         source['figure_paths']=[]
         if refined.get('figures'):
-            if len(clean)!=1:raise provider.ProviderError('figure_page','跨页题图需人工定位')
+            if len(clean)!=1:
+                provider.invalidate_response(extract)
+                raise provider.ProviderError('figure_page','跨页题图需人工定位')
             for i,r in enumerate(refined['figures']):
                 rel,_=_region(job,row['id'],{'path':str(clean[0]),'page':source['pages'][0],'words':[]},r,'figure',f'r{row["current_revision"]}-refined-f{i}',[])
                 token='[[FIGURE:'+r.get('key','f'+str(i+1))+']]'
                 embed_figure(source,token,rel)
                 source['figure_paths'].append(rel)
-        if unresolved_figures(source):raise provider.ProviderError('figure_missing','题图未完成定位，需要人工补充')
+        if unresolved_figures(source):
+            provider.invalidate_response(extract)
+            raise provider.ProviderError('figure_missing','题图未完成定位，需要人工补充')
         source['refined']=True
         with db.transaction() as conn:
             current_revision(conn,row)
@@ -307,7 +326,8 @@ def process_question(job,row):
         # Some model responses repeat the numeric answer here; retain the full
         # answer and raw receipt, but canonicalize this unused transport field.
         if source['qtype'] in ('blank','solve'):solved['answer_keys']=[]
-        contracts.solved(solved,source)
+        with validate_response(solved):
+            contracts.solved(solved,source)
         with db.transaction() as conn:
             current_revision(conn,row)
             conn.execute("UPDATE ai_question SET solve_json=?,state='solved',error_json=NULL WHERE id=?",(db.dumps(solved),row['id']))
@@ -318,7 +338,8 @@ def process_question(job,row):
        'recognition_uncertainties':source.get('uncertainties',[]),'audience':config.get('audience','高一学生'),
        'available_tag_catalog':db.all_("SELECT dimension,name FROM tag WHERE status='active' LIMIT 500")},ensure_ascii=False),
        clean or [db.ROOT/p for p in source.get('figure_paths',[])],max_tokens=16000 if source['qtype']=='solve' else 10000)
-    contracts.reviewed(review)
+    with validate_response(review):
+        contracts.reviewed(review)
     quality=review['verdict'] if solved['status']=='solved' else 'needs_input'
     if source.get('uncertainties') and quality=='no_issue_found':quality='needs_review'
     evidence_paths=source.get('figure_paths',[])+[x['path'] for x in source.get('statement_images',[])]
@@ -339,8 +360,8 @@ def run_job(job):
         if job['source_file_id'] and not unpack(job,'document_json').get('prepared'):recognize(job)
         rows=db.all_("SELECT * FROM ai_question WHERE job_id=? AND state NOT IN ('ready','adopted','rejected') ORDER BY CAST(original_qno AS INTEGER),id",(job['id'],))
         def process(row):
-            active(job['id'])
             try:
+                active(job['id'])
                 if row['state']=='failed':
                     with db.transaction() as conn:
                         current_revision(conn,row)
@@ -411,17 +432,29 @@ def _loop():
             fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
     except OSError:
         handle.close();return
-    with db.transaction() as conn:
-        conn.execute("UPDATE ai_step_run SET state='failed',billing_state='outcome_unknown',error_json=? WHERE state='running'",(db.dumps({'code':'interrupted','message':'上次请求被中断；费用结果未知'}),))
-        conn.execute("UPDATE ai_job SET state='paused',error_json=? WHERE state='running'",(db.dumps({'code':'interrupted','message':'服务重启后已暂停，确认后可继续处理'}),))
+    try:
+        _run_queue()
+    finally:
+        db.close()
+        handle.close()
+
+
+def _run_queue():
+    recovered = False
     while True:
         try:
             with db.transaction() as conn:
+                if not recovered:
+                    conn.execute("UPDATE ai_step_run SET state='failed',billing_state='outcome_unknown',error_json=? WHERE state='running'",
+                                 (db.dumps({'code':'interrupted','message':'上次请求被中断；费用结果未知'}),))
+                    conn.execute("UPDATE ai_job SET state='paused',error_json=? WHERE state='running'",
+                                 (db.dumps({'code':'interrupted','message':'服务重启后已暂停，确认后可继续处理'}),))
                 row=conn.execute("SELECT * FROM ai_job WHERE state='queued' ORDER BY created_at,id LIMIT 1").fetchone()
                 if row:
                     conn.execute("UPDATE ai_job SET state='running',error_json=NULL,updated_at=? WHERE id=?",(db.now(),row['id']))
                     job=dict(row)
                 else:job=None
+            recovered = True
             if job:run_job(job)
         except Exception:pass  # Queue survives bad files; job-level errors are recorded above.
         finally:db.close()

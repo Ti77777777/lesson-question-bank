@@ -431,7 +431,15 @@ export default async function mount(root, ctx) {
     container.innerHTML = loading('正在读取反馈…');
     try {
       const data = await api('/api/feedback', { query: { usage_id: usageId } });
+      if (!ctx.current() || !container.isConnected) return;
       const list = Array.isArray(data.items) ? data.items : [];
+      const record = usages.find(row => row.id === usageId);
+      if (record) record.feedback_count = list.length;
+      const button = usageList.querySelector(`[data-feedback="${CSS.escape(usageId)}"]`);
+      if (button) {
+        button.dataset.feedbackCount = String(list.length);
+        if (container.closest('tr').hidden) button.textContent = list.length ? '反馈 ' + list.length : '反馈';
+      }
       container.innerHTML = `<div style="padding:10px 4px;">
         ${list.length ? `<div class="fb-list">${list.map((fb) => `<div class="fb">
           ${fb.common_errors ? `<div>常见错误：${esc(fb.common_errors)}</div>` : ''}

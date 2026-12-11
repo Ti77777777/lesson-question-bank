@@ -83,11 +83,21 @@ def _number(value, field: str):
         return None
     try:
         number = float(value)
-        if not math.isfinite(number):
+        if not math.isfinite(number) or number < 0:
             raise ValueError()
         return number
     except (TypeError, ValueError):
-        raise ApiError(400, "bad_field", f"{field} 必须是数字，收到：{value}")
+        raise ApiError(400, "bad_field", f"{field} 必须是非负有限数，收到：{value}")
+
+
+def _order(value, field="order_no"):
+    try:
+        order = int(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ApiError(400, "bad_field", f"{field} 必须是整数") from None
+    if not -2**63 <= order < 2**63:
+        raise ApiError(400, "bad_field", f"{field} 超出整数范围")
+    return order
 
 
 def _flag(value, field: str):
@@ -453,7 +463,8 @@ def _coverage_requirements(raw) -> list[tuple[str | None, str]]:
                 if isinstance(value, dict):
                     key = value.get("tag_id") or value.get("id") or value.get("name")
                     if key:
-                        out.append((value.get("dimension") or dimension, str(key)))
+                        override = value.get("dimension")
+                        out.append((override if isinstance(override, str) and override else dimension, str(key)))
                 elif value:
                     out.append((dimension, str(value)))
     elif isinstance(data, list):
@@ -461,7 +472,8 @@ def _coverage_requirements(raw) -> list[tuple[str | None, str]]:
             if isinstance(value, dict):
                 key = value.get("tag_id") or value.get("id") or value.get("name")
                 if key:
-                    out.append((value.get("dimension"), str(key)))
+                    dimension = value.get("dimension")
+                    out.append((dimension if isinstance(dimension, str) else None, str(key)))
             elif value:
                 out.append((None, str(value)))
     return out
@@ -688,6 +700,11 @@ def _collection_payload(body: dict, partial: bool) -> dict:
                 continue
             if not isinstance(group, list) or any(not isinstance(item, (str, dict)) for item in group):
                 raise ApiError(400, "bad_field", "coverage 中的标签格式无效")
+            if any(isinstance(item, dict) and
+                   any(value is not None and not isinstance(value, str)
+                       for key, value in item.items() if key in {"dimension", "tag_id", "id", "name"})
+                   for item in group):
+                raise ApiError(400, "bad_field", "coverage 的维度和标签须为文本")
         data["coverage"] = db.dumps(coverage)
     return data
 
@@ -846,7 +863,7 @@ def section_create(req):
         conn.execute(
             "INSERT INTO collection_section(id, collection_id, title, order_no, kind, intro, note) "
             "VALUES(?,?,?,?,?,?,?)",
-            (sid, cid, title, int(order_no), kind,
+            (sid, cid, title, _order(order_no), kind,
              None if body.get("intro") is None else _text(body.get("intro")),
              None if body.get("note") is None else _text(body.get("note"))),
         )
@@ -1280,58 +1297,55 @@ def item_swap(req):
     if not qid:
         raise ApiError(400, "missing_field", "缺少 question_id")
 
-    # 先查操作记录：重试时条目已经换过了，按当前状态校验会误判成「仍是同一道题」
     swap_payload = {"item_id": iid, "question_id": qid,
-                    "version_id": _text(body.get("question_version_id")).strip() or ""}
-    early = commands.replay_of(cid, _text(body.get("operation_id")), "item.swap", swap_payload)
-    if early is not None:
-        early["item"] = _public(_item_by_id(cid, iid))
-        return early
-
-    if qid == row["question_id"]:
-        raise ApiError(409, "same_question", "换的仍是同一道题")
-
-    # 换进来之前先看题单里有没有这道题，否则会出现两条同题
-    duplicate = db.one(
-        "SELECT id FROM collection_item WHERE collection_id = ? AND question_id = ? AND id <> ?",
-        (cid, qid, iid))
-    if duplicate is not None and not body.get("allow_duplicate"):
-        raise ApiError(409, "duplicate",
-                       "题单里已有这道题（条目 %s），确实要放两次请说明" % duplicate["id"])
-
-    question = db.one("SELECT * FROM question WHERE id = ?", (qid,))
-    if question is None:
-        raise ApiError(404, "not_found", "题目 %s 不存在" % qid)
-    if question["merged_into"]:
-        raise ApiError(409, "merged", "该题已合并到 %s，请改用它" % question["merged_into"])
-    version_id = _text(body.get("question_version_id")).strip() or question["current_version_id"]
-    version = db.one("SELECT * FROM question_version WHERE id = ?", (version_id,))
-    if version is None:
-        raise ApiError(404, "not_found", "版本 %s 不存在" % version_id)
-    if version["question_id"] != qid:
-        raise ApiError(400, "version_mismatch", "版本不属于这道题")
-
-    dropped = []
-    if row.get("solution_id"):
-        dropped.append("指定解法")
-    if row.get("subq_keys"):
-        dropped.append("小问范围")
-    if (row.get("hint_level") or "none") != "none":
-        dropped.append("提示级别")
-    if row.get("space_mm"):
-        dropped.append("逐题留白")
-    if row.get("page_break_before"):
-        dropped.append("题前换页")
-
-    previous = {"question_id": row["question_id"],
-                "question_version_id": row["question_version_id"],
-                "solution_id": row.get("solution_id"),
-                "subq_keys": row.get("subq_keys"),
-                "hint_level": row.get("hint_level"),
-                "space_mm": row.get("space_mm"),
-                "page_break_before": row.get("page_break_before")}
+                    "version_id": _text(body.get("question_version_id")).strip(),
+                    "allow_duplicate": bool(body.get("allow_duplicate"))}
 
     def apply(conn, _before):
+        row = _item_row(iid)
+        if qid == row["question_id"]:
+            raise ApiError(409, "same_question", "换的仍是同一道题")
+
+        # 换进来之前先看题单里有没有这道题，否则会出现两条同题
+        duplicate = db.one(
+            "SELECT id FROM collection_item WHERE collection_id = ? AND question_id = ? AND id <> ?",
+            (cid, qid, iid))
+        if duplicate is not None and not body.get("allow_duplicate"):
+            raise ApiError(409, "duplicate",
+                           "题单里已有这道题（条目 %s），确实要放两次请说明" % duplicate["id"])
+
+        question = db.one("SELECT * FROM question WHERE id = ?", (qid,))
+        if question is None:
+            raise ApiError(404, "not_found", "题目 %s 不存在" % qid)
+        if question["merged_into"]:
+            raise ApiError(409, "merged", "该题已合并到 %s，请改用它" % question["merged_into"])
+        version_id = _text(body.get("question_version_id")).strip() or question["current_version_id"]
+        version = db.one("SELECT * FROM question_version WHERE id = ?", (version_id,))
+        if version is None:
+            raise ApiError(404, "not_found", "版本 %s 不存在" % version_id)
+        if version["question_id"] != qid:
+            raise ApiError(400, "version_mismatch", "版本不属于这道题")
+
+        dropped = []
+        if row.get("solution_id"):
+            dropped.append("指定解法")
+        if row.get("subq_keys"):
+            dropped.append("小问范围")
+        if (row.get("hint_level") or "none") != "none":
+            dropped.append("提示级别")
+        if row.get("space_mm"):
+            dropped.append("逐题留白")
+        if row.get("page_break_before"):
+            dropped.append("题前换页")
+
+        previous = {"question_id": row["question_id"],
+                    "question_version_id": row["question_version_id"],
+                    "solution_id": row.get("solution_id"),
+                    "subq_keys": row.get("subq_keys"),
+                    "hint_level": row.get("hint_level"),
+                    "space_mm": row.get("space_mm"),
+                    "page_break_before": row.get("page_break_before")}
+
         conn.execute(
             "UPDATE collection_item SET question_id = ?, question_version_id = ?, "
             "solution_id = NULL, subq_keys = NULL, hint_level = 'none', "
@@ -1346,9 +1360,18 @@ def item_swap(req):
         return {"item_id": iid, "question_id": qid, "question_version_id": version_id,
                 "dropped": dropped, "previous": previous}
 
-    out = commands.execute(cid, _text(body.get("operation_id")), "item.swap",
-                           {"item_id": iid, "question_id": qid, "version_id": swap_payload["version_id"]},
-                           apply, base_revision=_text(body.get("base_revision")) or None)
+    operation_id = _text(body.get("operation_id"))
+    with db.transaction() as conn:
+        # Before duplicate preferences were part of the digest, only the
+        # default request can be replayed without ambiguity.
+        old_payload = {k: v for k, v in swap_payload.items() if k != "allow_duplicate"}
+        prior = conn.execute("SELECT input_digest FROM collection_command WHERE collection_id=? AND op_key=?",
+                             (cid, operation_id)).fetchone()
+        if prior and not swap_payload["allow_duplicate"] and prior["input_digest"] == commands.input_digest(
+                {"kind": "item.swap", "payload": old_payload}):
+            swap_payload = old_payload
+        out = commands.execute(cid, operation_id, "item.swap", swap_payload, apply,
+                               base_revision=_text(body.get("base_revision")) or None, conn=conn)
     out["item"] = _public(_item_by_id(cid, iid))
     return out
 
@@ -1583,7 +1606,7 @@ def collection_command(req):
             section_id = payload.get("section_id") or None
             if section_id:
                 _section_in_collection(section_id, cid)
-            order_no = int(payload.get("order_no") or 0)
+            order_no = _order(payload.get("order_no") or 0)
             settings = _item_settings({key: payload[key] for key in ITEM_FIELDS if key in payload}, None, version)
             columns = (["id", "collection_id", "section_id", "question_id",
                         "question_version_id", "order_no", "created_at"] + list(settings.keys()))
@@ -1599,8 +1622,8 @@ def collection_command(req):
 
         elif action == "reorder":
             rows = payload.get("items")
-            if not isinstance(rows, list) or not rows:
-                raise ApiError(400, "bad_field", "reorder 需要 items 数组")
+            if not isinstance(rows, list) or not rows or any(not isinstance(row, dict) for row in rows):
+                raise ApiError(400, "bad_field", "reorder 需要条目对象数组")
             previous = []
             for row in rows:
                 iid = _text(row.get("id")).strip()
@@ -1613,7 +1636,7 @@ def collection_command(req):
                 if section_id:
                     _section_in_collection(section_id, cid)
                 conn.execute("UPDATE collection_item SET order_no = ?, section_id = ? WHERE id = ?",
-                             (int(row.get("order_no") or 0), section_id, iid))
+                             (_order(row.get("order_no") or 0), section_id, iid))
             inverse = {"action": "reorder", "item_id": "", "payload": {"items": previous}}
             label = "调整顺序"
 
@@ -2021,8 +2044,12 @@ def _assign_payload(body: dict, partial: bool) -> dict:
             raise ApiError(400, "missing_field", "缺少必填字段：title（任务标题）")
         data["title"] = title
 
-    release_id = body.get("release_id") or None
-    collection_id = body.get("collection_id") or None
+    for field in ("release_id", "collection_id", "audience_id"):
+        value = body.get(field)
+        if value is not None and not isinstance(value, str):
+            raise ApiError(400, "bad_field", f"{field} 必须是文本或空值")
+    release_id = (body.get("release_id") or "").strip() or None
+    collection_id = (body.get("collection_id") or "").strip() or None
     if release_id:
         release = db.one("SELECT id, collection_id FROM release WHERE id = ?", (release_id,))
         if release is None:
@@ -2033,7 +2060,7 @@ def _assign_payload(body: dict, partial: bool) -> dict:
     if collection_id:
         if db.one("SELECT id FROM collection WHERE id = ?", (collection_id,)) is None:
             raise ApiError(404, "not_found", f"题单 {collection_id} 不存在")
-    audience_id = body.get("audience_id") or None
+    audience_id = (body.get("audience_id") or "").strip() or None
     if audience_id:
         if db.one("SELECT id FROM audience WHERE id = ?", (audience_id,)) is None:
             raise ApiError(404, "not_found", f"使用对象 {audience_id} 不存在")
@@ -2084,17 +2111,24 @@ def assignment_create(req):
 @patch("/api/assignments/{aid}")
 def assignment_update(req):
     aid = req.params["aid"]
-    current = db.one("SELECT * FROM assignment WHERE id = ?", (aid,))
-    if current is None:
-        raise ApiError(404, "not_found", f"出题任务 {aid} 不存在")
     body = req.json or {}
     unknown = [key for key in body if key not in ASSIGN_FIELDS]
     if unknown:
         raise ApiError(400, "bad_field", f"任务不接受这些字段：{'、'.join(unknown)}")
-    data = _assign_payload(body, partial=True)
-    if not data:
-        raise ApiError(400, "empty_body", "没有需要修改的字段")
     with db.transaction() as conn:
+        current = db.one("SELECT * FROM assignment WHERE id = ?", (aid,))
+        if current is None:
+            raise ApiError(404, "not_found", f"出题任务 {aid} 不存在")
+        data = _assign_payload(body, partial=True)
+        if not data:
+            raise ApiError(400, "empty_body", "没有需要修改的字段")
+        if "collection_id" in data or "release_id" in data:
+            release_id = data.get("release_id", current["release_id"])
+            collection_id = data.get("collection_id", current["collection_id"])
+            if release_id:
+                release = db.one("SELECT collection_id FROM release WHERE id = ?", (release_id,))
+                if not release or release["collection_id"] != collection_id:
+                    raise ApiError(400, "release_mismatch", "请先解除或更换所关联的发布物")
         assignments = ", ".join(f"{key} = ?" for key in data)
         conn.execute(f"UPDATE assignment SET {assignments} WHERE id = ?",
                      list(data.values()) + [aid])
@@ -2206,7 +2240,7 @@ def usage_summary(req):
     days = req.arg("days", 30, int)
     if not 0 <= days <= 36500:
         raise ApiError(400, "bad_query", "days 应为 0 至 36500")
-    raw_ids = [x for x in (req.arg("question_ids") or "").split(",") if x.strip()]
+    raw_ids = [x.strip() for x in (req.arg("question_ids") or "").split(",") if x.strip()]
     wanted = list(dict.fromkeys(raw_ids))[:200]
 
     cutoff = (datetime.now(db.TZ).date() - timedelta(days=days)).isoformat()

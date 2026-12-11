@@ -256,6 +256,37 @@ class FeatureTest(unittest.TestCase):
             self.call('/api/collections', {'title': '格式校验', **invalid}, status=400)
         self.call('/api/questions?exclude_days=999999999', status=400)
 
+    def test_assignment_collection_change_must_match_saved_release(self):
+        first, second = [self.call('/api/collections', {'title': title})['collection']['id']
+                         for title in ('原题单', '另一题单')]
+        with db.transaction() as conn:
+            release = db.next_id(conn, 'RLS')
+            conn.execute("INSERT INTO release(id,collection_id,snapshot,created_at) VALUES(?,?,?,?)",
+                         (release, first, '{}', db.now()))
+        aid = self.call('/api/assignments', {'title': '安排', 'release_id': release})['assignment']['id']
+        path = '/api/assignments/' + aid
+        for collection in (second, None):
+            self.call(path, {'collection_id': collection}, method='PATCH', status=400)
+        changed = self.call(path, {'collection_id': second, 'release_id': None}, method='PATCH')['assignment']
+        self.assertEqual(changed['collection_id'], second)
+        self.assertIsNone(changed['release_id'])
+
+    def test_content_write_boundary_returns_clear_errors(self):
+        source = self.source()
+        updated = self.call('/api/sources/' + source['id'], {'kind': ' exam '}, method='PATCH')
+        self.assertEqual(updated['kind'], 'exam')
+        question = self.call('/api/questions', {'qtype':'solve','stem':'校验题一',
+                     'solutions':[{'steps':'解法正文','order_no':''}]})
+        other = self.call('/api/questions', {'qtype':'solve','stem':'校验题二'})
+        body = {'source_id':source['id'],'question_id':question['question']['id']}
+        self.call('/api/occurrences', {**body, 'version_id':other['current_version']['id']}, status=400)
+        self.call('/api/occurrences', {**body, 'screenshot_asset_id':'ASTNOTFOUND'}, status=404)
+        solution = db.scalar('SELECT id FROM solution WHERE question_version_id=?',
+                             (question['current_version']['id'],))
+        self.call('/api/solutions/'+solution, {'label':None}, method='PATCH', status=400)
+        self.call('/api/versions/'+question['current_version']['id']+'/solutions',
+                  {'steps':'新解法','order_no':'bad'}, status=400)
+
     def test_backup_rejects_tampering_and_unsafe_paths(self):
         with full_backup.workspace_temp(ROOT/'build') as tmp:
             path=Path(tmp)/'bad.zip'

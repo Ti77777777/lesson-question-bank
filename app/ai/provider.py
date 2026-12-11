@@ -220,13 +220,19 @@ def normalise(value):
         return normalise_math_notation(normalise_math_punctuation(_normalise_display_dollars(value)))
     return value
 
-def invalidate_response(job_id, stage):
-    """Retain billing and diagnostics, excluding this response from cache reuse."""
+class ModelResult(dict):
+    def __init__(self, value, run_id):
+        super().__init__(value)
+        self.run_id = run_id
+
+
+def invalidate_response(result):
+    """Exclude only the rejected receipt from reuse. Keep its usage and cost."""
+    if not isinstance(result, ModelResult):
+        return
     with db.transaction() as conn:
-        conn.execute("""UPDATE ai_step_run SET state='failed', error_json=?
-            WHERE id=(SELECT id FROM ai_step_run WHERE job_id=? AND stage=? AND state='completed'
-                      ORDER BY completed_at DESC,id DESC LIMIT 1)""",
-            (db.dumps({'code':'invalid_contract','message':'识题结果未通过结构校验'}), job_id, stage))
+        conn.execute("UPDATE ai_step_run SET state='failed', error_json=? WHERE id=? AND state='completed'",
+                     (db.dumps({'code': 'invalid_contract', 'message': '模型结果未通过结构校验'}), result.run_id))
 
 
 def call(job_id, question_id, stage, system, prompt, images=(), max_tokens=10000, thinking=True):
@@ -246,9 +252,9 @@ def call(job_id, question_id, stage, system, prompt, images=(), max_tokens=10000
         if question['request_generation']:
             cache_input['retry']=[question_id,question['request_generation']]
     fingerprint=digest(cache_input)
-    previous=db.one("SELECT * FROM ai_step_run WHERE job_id=? AND stage=? AND idempotency_key LIKE ? AND state='completed' ORDER BY completed_at DESC,id DESC LIMIT 1",(job_id,stage,fingerprint+'%'))
+    previous=db.one("SELECT * FROM ai_step_run WHERE job_id=? AND stage=? AND ai_question_id IS ? AND input_hash=? AND state='completed' ORDER BY completed_at DESC,id DESC LIMIT 1",(job_id,stage,question_id,fingerprint))
     if previous:
-        return normalise(json.loads(previous['artifact_json'])['result'])
+        return ModelResult(normalise(json.loads(previous['artifact_json'])['result']), previous['id'])
     try:content=[{'type':'text','text':prompt}]+[image_content(p,raw) for p,raw in snapshots]
     except OSError:raise ProviderError('image_unavailable','无法准备题目配图；本次请求未发出，请检查原图后重试') from None
     # Reserve conservatively at user-configured CNY/M-token rates; never claim invoice accuracy.
@@ -282,7 +288,7 @@ def call(job_id, question_id, stage, system, prompt, images=(), max_tokens=10000
                  'price_basis':'按任务保存的人民币/百万tokens单价估算；缓存、图像与推理计费以服务商账单为准'}
         with db.transaction() as conn:
             conn.execute("UPDATE ai_step_run SET state='completed',usage_json=?,actual_cost_micro=?,billing_state=?,output_hash=?,artifact_json=?,completed_at=? WHERE id=?",(db.dumps(usage),actual,'estimated_from_usage' if actual is not None else 'outcome_unknown',digest(result),db.dumps(receipt),db.now(),run_id))
-        return result
+        return ModelResult(result, run_id)
     except Exception as exc:
         known=usage;cost=actual
         if isinstance(exc,ProviderError) and exc.code in ('http_401','http_402','http_403','http_404','http_429'):cost=0

@@ -64,7 +64,7 @@ def math_issues(value):
         if bad:yield '数学模式里出现中文标点 '+bad+'，应放进 \\text{} 或移到公式外'
 
 IMAGE_COMMAND = re.compile(r'\\qbankimage(?![A-Za-z])\s*(?:\[([^\]]*)\]\s*)?\{([^{}]+)\}')
-_IMAGE_PATH = re.compile(r'assets/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp|pdf)', re.I)
+_IMAGE_PATH = re.compile(r'assets/(?:[\w.-]+/)*[\w.-]+\.(?:png|jpe?g|webp|pdf)', re.I)
 _IMAGE_OPTION = re.compile(r'\s*(?:scale\s*=\s*(?:\d+(?:\.\d*)?|\.\d+)|(?:width|height)\s*=\s*(?:\d+(?:\.\d*)?|\.\d+)\s*(?:cm|mm|pt|in|\\linewidth|\\textwidth)|keepaspectratio)\s*')
 
 
@@ -72,6 +72,8 @@ def validate_tex_commands(value, name, extra_commands=(), extra_environments=())
     """Shared allowlist for untrusted math and teaching fragments."""
     if FORBIDDEN.search(value) or '^^' in value or any(ord(c) < 32 and c not in '\r\n\t' for c in value):
         fail('内容包含不允许的 TeX 指令：' + name)
+    if (len(value) - len(value.rstrip('\\'))) % 2:
+        fail('内容末尾有未完成的 TeX 命令：' + name)
     commands = list(re.finditer(r'\\([A-Za-z]+|[^A-Za-z])', value))
     for token in commands:
         command = token.group(1)
@@ -81,7 +83,8 @@ def validate_tex_commands(value, name, extra_commands=(), extra_environments=())
                 fail('内容包含不允许的 TeX 环境：' + name)
         elif command == 'qbankimage':
             image = IMAGE_COMMAND.match(value, token.start())
-            if not image or not _IMAGE_PATH.fullmatch(image[2]):
+            if not image or not _IMAGE_PATH.fullmatch(image[2]) or any(
+                    part in ('.', '..') for part in image[2].split('/')):
                 fail('题图路径无效：' + name)
             if image[1] and any(not _IMAGE_OPTION.fullmatch(option) for option in image[1].split(',')):
                 fail('题图参数无效：' + name)

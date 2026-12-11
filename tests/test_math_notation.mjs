@@ -20,7 +20,8 @@ test('all rich render callers receive a superscript derivative and escaped ordin
   const saved=globalThis.window,calls=[];
   try{
     globalThis.window={katex:{renderToString:tex=>{calls.push(tex);return '<span class="katex">formula</span>';}}};
-    const html=richToHtml(String.raw`<b>原文</b> $f\prime(x)=−2$`);
+    const html=richToHtml(String.raw`<b>原文</b> \$50 与 $f\prime(x)=−2$`);
+    assert.match(html, /50 与/);
     assert.deepEqual(calls,[String.raw`f^{\prime}(x)=-2`]);assert.match(html,/&lt;b&gt;/);
   }finally{if(saved===undefined)delete globalThis.window;else globalThis.window=saved;}
 });

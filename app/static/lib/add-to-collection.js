@@ -98,7 +98,8 @@ export function openAddToCollection(ids, { onDone } = {}) {
       target.addEventListener('change', () => refreshSections(target.value));
 
       submit.addEventListener('click', async () => {
-        submit.disabled = true;
+        const cid = target.value;
+        target.disabled = section.disabled = submit.disabled = true;
         submit.textContent = '加入中…';
         result.hidden = true;
         try {
@@ -108,7 +109,7 @@ export function openAddToCollection(ids, { onDone } = {}) {
             section_id: section.value || null,
             items: questions.map((qid) => ({ question_id: qid })),
           };
-          const out = await api(`/api/collections/${encodeURIComponent(target.value)}/items/batch`,
+          const out = await api(`/api/collections/${encodeURIComponent(cid)}/items/batch`,
             { method: 'POST', body: payload });
           const failed = (out.results || []).filter((r) => !r.ok);
           result.hidden = false;
@@ -117,7 +118,7 @@ export function openAddToCollection(ids, { onDone } = {}) {
             + (failed.length
               ? `<ul class="plain-list">${failed.map((r) => `<li>${esc(r.question_id || '（未指名）')}：${esc(r.message || r.code || '未加入')}</li>`).join('')}</ul>`
               : '')
-            + `<p><a href="#/collection/${esc(target.value)}">打开题单继续调整</a></p>`;
+            + `<p><a href="#/collection/${encodeURIComponent(cid)}">打开题单继续调整</a></p>`;
           if (out.revision) revision = out.revision;   // 下一次点击要用新的基准
           if (out.added && onDone) onDone(out);
           submit.textContent = '再加入一次';
@@ -129,7 +130,7 @@ export function openAddToCollection(ids, { onDone } = {}) {
             : (err.message || String(err));
           submit.textContent = '重试';
         } finally {
-          submit.disabled = false;
+          target.disabled = section.disabled = submit.disabled = false;
         }
       });
     },

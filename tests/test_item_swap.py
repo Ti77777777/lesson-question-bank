@@ -96,6 +96,16 @@ class SwapTest(unittest.TestCase):
         self.assertEqual(row.get("page_break_before"), 0)
         self.assertEqual(out["previous"]["question_id"], q1)
 
+    def test_swap_replay_includes_duplicate_preference(self):
+        cid, _, _, _, q2, _, item = self.fixture("换题幂等")
+        path = "/api/items/%s/swap" % item
+        request = {"operation_id": str(uuid.uuid4()), "question_id": q2}
+        self.ok("POST", path, request)
+        self.assertTrue(self.ok("POST", path, request)["replayed"])
+        status, response = self.call("POST", path, {**request, "allow_duplicate": True})
+        self.assertEqual(status, 409)
+        self.assertEqual(response["error"]["code"], "operation_conflict")
+
     def test_02_rejects_same_question_and_bad_version(self):
         cid, sid, q1, v1, q2, v2, item = self.fixture("换题 B")
         rev = lambda: self.ok("GET", "/api/collections/%s" % cid)["revision"]
