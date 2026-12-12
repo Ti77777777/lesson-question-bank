@@ -68,6 +68,53 @@ try {
       fields.some(el => el.getBoundingClientRect().right > el.parentElement.getBoundingClientRect().right + 1));
     assert.equal(overlaps, false, 'Overlapping source fields at width ' + width);
   }
+  // Exercise draft rendering without saving settings or creating releases.
+  await page.route('**/api/collections/COL000002/layout', async route => {
+    if (route.request().method() === 'PUT') {
+      return route.fulfill({json:{revision:'test-only'}});
+    }
+    const response = await route.fetch();
+    const json = await response.json();
+    const items = json.snapshot.items;
+    assert.equal(items.length, 6);
+    json.snapshot.options.cover = true;
+    json.snapshot.options.options_layout = 'auto';
+    json.layout.items = {};
+    items.forEach((item, i) => {
+      const settings = {space_mm:40, page_break_before:false};
+      if (!i) Object.assign(settings, {options_layout:'vertical', keep_together:false});
+      json.layout.items[item.id] = settings;
+      Object.assign(item, settings);
+    });
+    Object.assign(json.base_items.find(row => row.id === items[0].id), {space_mm:40, page_break_before:false});
+    return route.fulfill({response, json});
+  });
+  await open('layout/COL000002', '.paper-stem .katex');
+  const choices = page.locator('.paper-choices').first();
+  assert.match(await choices.getAttribute('class'), /vertical/);
+  await page.locator('[data-item-settings] summary').click();
+  await page.locator('[data-reset]').click();
+  assert.match(await choices.getAttribute('class'), /horizontal/);
+  assert.equal(await page.locator('[data-item="keep_together"]').isChecked(), true);
+  for (const [version, pages] of [['student',3], ['answer',2], ['teacher',3]]) {
+    await page.selectOption('[data-version]', version);
+    let previous;
+    for (const zoom of ['1','0.8','0.65']) {
+      await page.selectOption('[data-zoom]', zoom);
+      const distribution = await page.locator('.layout-paper').evaluateAll(sheets =>
+        sheets.map(sheet => [...sheet.querySelectorAll('article')].map(row => row.dataset.paperItem)));
+      assert.equal(distribution.length, pages);
+      if (previous) assert.deepEqual(distribution, previous);
+      previous = distribution;
+      assert.equal(await page.locator('.paper-stem').first().evaluate(el => getComputedStyle(el).fontSize), '16px');
+      assert.equal(await page.locator('.layout-paper :is(.tex-src, .katex-error)').count(), 0);
+      const blanks = await page.locator('.paper-space').evaluateAll(nodes => nodes.map(el => el.getBoundingClientRect().height));
+      assert.equal(blanks.length, version === 'student' ? 6 : 0);
+      for (const height of blanks) assert.ok(Math.abs(height / Number(zoom) * 25.4 / 96 - 40) < .1);
+      if (version !== 'student') assert.match(await page.locator('.paper-solution').first().textContent(), /选 C/);
+    }
+  }
+  await page.waitForFunction(() => document.querySelector('[data-save-state]').textContent === '已保存');
   assert.deepEqual(errors, []);
   console.log('Browser checks passed at 5 viewport widths.');
 } finally {

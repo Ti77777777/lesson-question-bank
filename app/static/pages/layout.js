@@ -20,7 +20,11 @@ export default async function mount(root, ctx) {
   const snap = data.snapshot;
   // The snapshot is already effective; keep the original spacing for reset/inherit.
   const baseItems = new Map((data.base_items || []).map(item => [item.id, item]));
-  snap.items = snap.items.map(item => ({...item, ...(baseItems.get(item.id) || {})}));
+  snap.items = snap.items.map(item => {
+    // These two settings only exist as overrides. Never restore saved ones on reset.
+    const { keep_together, options_layout, ...base } = item;
+    return { ...base, ...baseItems.get(item.id) };
+  });
   rememberCollection(cid, (snap.collection || {}).title, 'layout');
   snap.items = groupedItems(snap.items, snap.sections);
   let options = { ...snap.options }, overrides = structuredClone(data.layout.items || {});
@@ -107,26 +111,35 @@ export default async function mount(root, ctx) {
     const original = snap.items.find(i => i.id === selected);
     if (!original) { $('[data-item-settings]').innerHTML = '<p class="hint">题单为空，请先返回题单添加题目。</p>'; return; }
     const item = effective(original), num = snap.items.indexOf(original) + 1;
-    $('[data-item-settings]').innerHTML = `<h3>第${num}题</h3><label class="field"><span>学生版作答留白（毫米）</span><input type="number" data-item="space_mm" min="0" max="200" step="5" value="${Number(item.space_mm || 0)}"></label><div class="layout-checks"><label><input type="checkbox" data-item="page_break_before" ${item.page_break_before ? 'checked' : ''}>本题从新页开始</label></div><details class="compact-fold"><summary>选项与完整性</summary><div class="compact-fold-body"><label class="field"><span>本题选项排列</span><select data-item="options_layout">${selectOptions({ inherit: '跟随整卷设置', auto: '自动横排或竖排', horizontal: '横排（原设置）', vertical: '竖排' }, overrides[selected]?.options_layout || 'inherit')}</select></label><label class="check"><input type="checkbox" data-item="keep_together" ${item.keep_together ? 'checked' : ''}>尽量保持本题完整</label><p class="hint">超出一页的长题仍会分开。</p><button class="btn btn-sm" data-reset>恢复本题原排版</button></div></details>`;
+    $('[data-item-settings]').innerHTML = `<h3>第${num}题</h3><label class="field"><span>学生版作答留白（毫米）</span><input type="number" data-item="space_mm" min="0" max="200" step="any" value="${Number(item.space_mm || 0)}"></label><div class="layout-checks"><label><input type="checkbox" data-item="page_break_before" ${item.page_break_before ? 'checked' : ''}>本题从新页开始</label></div><details class="compact-fold"><summary>选项与完整性</summary><div class="compact-fold-body"><label class="field"><span>本题选项排列</span><select data-item="options_layout">${selectOptions({ inherit: '跟随整卷设置', auto: '自动横排或竖排', horizontal: '横排（原设置）', vertical: '竖排' }, overrides[selected]?.options_layout || 'inherit')}</select></label><label class="check"><input type="checkbox" data-item="keep_together" ${(item.keep_together ?? (version === 'student' && item.space_mm > 0)) ? 'checked' : ''}>尽量保持本题完整</label><p class="hint">超出一页的长题仍会分开。</p><button class="btn btn-sm" data-reset>恢复本题原排版</button></div></details>`;
     $('[data-item-settings]').querySelectorAll('[data-item]').forEach(input => { const update = () => {
       let val = input.type === 'checkbox' ? input.checked : input.type === 'number' ? Number(input.value) : input.value;
-      if (input.dataset.item === 'space_mm' && (!Number.isFinite(val) || val < 0 || val > 200)) { flash('留白须为0至200毫米'); return; }
+      if (input.dataset.item === 'space_mm' && (!Number.isFinite(val) || val < 0 || val > 200)) {
+        input.value = effective(original).space_mm || 0;
+        flash('留白须为0至200毫米');
+        return;
+      }
       const entry = overrides[selected] ||= {};
       if (val === 'inherit') delete entry[input.dataset.item]; else entry[input.dataset.item] = val;
+      if (input.dataset.item === 'space_mm' && entry.keep_together == null) {
+        $('[data-item="keep_together"]').checked = version === 'student' && val > 0;
+      }
       markDirty(); paint();
     }; input.onchange = update; if (input.type === 'number') input.oninput = update; });
     $('[data-reset]').onclick = () => { delete overrides[selected]; markDirty(); renderItemSettings(); paint(); };
   }
   function itemHtml(original, number) {
     const i = effective(original), entry = snap.question_versions[i.question_version_id], q = entry.version;
-    const subkeys = i.subq_keys || [], subs = (q.subquestions || []).filter(s => !subkeys.length || subkeys.includes(String(s.key)));
+    const print = data.preview[i.id];
+    const subs = (q.subquestions || []).filter(s => print.subkeys.includes(String(s.key)));
     const optionLayout = i.options_layout || options.options_layout || 'auto';
-    const source = options.show_sources && entry.source_label ? `<div class="paper-source">${esc(entry.source_label)}</div>` : '';
+    const label = entry.source_label || q.teaching?.source_label;
+    const source = options.show_sources && label ? `<span class="paper-source">[${esc(label)}]</span><br>` : '';
     const choiceRows = (q.options || []).map((choice, index) =>
       typeof choice === 'string' ? { key: String.fromCharCode(65 + index), text: choice } : choice
     ).filter(choice => String(choice?.text ?? '').trim());
     const choices = choiceRows.map(o => `<div><b>${esc(o.key)}.</b> ${richToHtml(o.text)}</div>`).join('');
-    let html = `<div class="paper-stem"><b class="paper-number">${number}.</b>${i.required === 0 ? '<b>（选做）</b>' : ''}${source}${richToHtml(q.stem)}${i.points != null ? `<span class="paper-points">（${Number(i.points)}分）</span>` : ''}</div>`;
+    let html = `<div class="paper-stem"><b class="paper-number">${number}.</b>${i.required === 0 ? '<b>（选做）</b>' : ''}${source}${richToHtml(print.stem)}${i.points != null ? `<span class="paper-points">（${Number(i.points)} 分）</span>` : ''}</div>`;
     for (const a of entry.assets || []) {
       const url = figureUrl(a.rel_path);
       if (q.teaching?.asset_placement === 'inline' || !url) continue;
@@ -135,51 +148,76 @@ export default async function mount(root, ctx) {
     if (choices) {
       html += `<div class="paper-choices ${['horizontal', 'vertical'].includes(optionLayout) ? optionLayout : 'auto'}" style="--choices-columns:${choiceRows.length}">${choices}</div>`;
     }
-    if (subs.length) html += `<div class="paper-subs">${subs.map(s => `<div>（${esc(s.key)}）${richToHtml(s.text)}</div>`).join('')}</div>`;
+    if (subs.length) html += `<div class="paper-subs">${subs.map(s => `<div>(${esc(s.key)}) ${richToHtml(s.text)}</div>`).join('')}</div>`;
+    if (q.teaching?.question_tail) html += richToHtml(q.teaching.question_tail);
     if (version === 'student') {
-      const hint = q.teaching || {};
-      if (i.hint_level !== 'none' && (hint.key_step || hint.probe)) html += `<p class="paper-hint">提示：${richToHtml(i.hint_level === 'full' ? hint.probe : hint.key_step)}</p>`;
+      if (print.hint) html += `<p class="paper-hint">提示：${richToHtml(print.hint)}</p>`;
       html += `<div class="paper-space ${i.space_mm?'':'paper-space-empty'}" style="height:${Number(i.space_mm||0)}mm"><span data-space-label>作答区：${Number(i.space_mm||0)} mm</span><button type="button" class="paper-space-handle" data-space-resize role="slider" aria-label="调整第${number}题作答留白" aria-valuemin="0" aria-valuemax="200" aria-valuenow="${Number(i.space_mm||0)}" aria-valuetext="${Number(i.space_mm||0)}毫米" title="拖动调整留白；上下方向键每次调整5毫米">↕</button></div>`;
     } else {
-      const selectedSolutions = (entry.solutions || []).filter(s => !i.solution_id || s.id === i.solution_id);
-      const answer = q.answer || (q.answer_keys || []).join('、') || subs.map(s => s.answer ? `（${s.key}）${s.answer}` : '').filter(Boolean).join('；') || '（略）';
-      const solution = selectedSolutions.length ? selectedSolutions.map(s => `<div><strong>${esc(s.label || '解法')}</strong>${richToHtml(s.steps)}${s.conditions ? `<p>适用条件：${richToHtml(s.conditions)}</p>` : ''}</div>`).join('') : richToHtml(q.analysis || '');
-      html += `<div class="paper-solution">${version === 'teacher' ? `<h4>解析</h4>${solution}` : ''}<h4>答案</h4>${richToHtml(answer)}`;
-      if (version === 'teacher' && options.teacher_notes) html += Object.entries({ why: '为什么想到', key_step: '关键一步', pitfalls: '易错点', probe: '追问' }).filter(([k]) => q.teaching?.[k]).map(([k,t]) => `<p><b>${t}：</b>${richToHtml(q.teaching[k])}</p>`).join('');
-      html += '</div>';
+      const solutions = (entry.solutions || []).filter(s => print.solutions.includes(s.id));
+      const answer = print.answer || subs.map(s => s.answer ? `（${s.key}）${s.answer}` : '').filter(Boolean).join('；') || '（略）';
+      let analysis = '';
+      if (version === 'teacher') {
+        analysis = solutions.length ? solutions.map((s,n) => {
+          const label = s.label || '解法' + (['一','二','三','四','五','六','七','八','九','十'][n] || n+1);
+          const conditions = s.conditions ? `（适用条件：${richToHtml(s.conditions)}）` : '';
+          return `<strong>${esc(label)}</strong><div>${richToHtml(s.steps)}${conditions}</div>`;
+        }).join('') : richToHtml(q.analysis || '');
+        if (options.teacher_notes) analysis += Object.entries({ why: '为什么想到', key_step: '关键一步', pitfalls: '易错点', probe: '追问' })
+          .filter(([k]) => q.teaching?.[k]).map(([k,t]) => `<p><b>${t}：</b>${richToHtml(q.teaching[k])}</p>`).join('');
+      }
+      html += `<div class="paper-solution">${analysis ? `<div class="paper-analysis"><h4>解析</h4>${analysis}</div>` : ''}<h4>答案</h4>${richToHtml(answer)}</div>`;
     }
     return `<article class="paper-question ${selected === i.id ? 'selected' : ''}" data-paper-item="${esc(i.id)}" tabindex="0" aria-label="选择第${number}题"><button type="button" class="paper-drag-handle" data-paper-drag aria-label="拖动第${number}题排序" title="拖动排序；上下方向键移动题目">⠿</button>${html}</article>`;
   }
   function paint() {
-    if (disposed) return;
+    if (disposed || mode !== 'quick') return;
     const run = ++painting, stage = $('[data-pages]');
     const canvas=$('[data-canvas]'),scrollTop=canvas.scrollTop,scrollLeft=canvas.scrollLeft;
-    stage.style.setProperty('--paper-theme', COLORS[options.theme] || COLORS.blue);
-    stage.style.setProperty('--paper-font', options.format === 'compact' ? '14px' : options.format === 'loose' ? '16px' : '15px');
-    stage.style.setProperty('--paper-leading', options.format === 'compact' ? '1.65' : options.format === 'loose' ? '2' : '1.85');
+    canvas.style.setProperty('--paper-theme', COLORS[options.theme] || COLORS.blue);
     const blocks = []; let number = 0;
     const sections = [...snap.sections], known = new Set(sections.map(s => s.id));
     if (snap.items.some(i => !known.has(i.section_id))) sections.push({ id: null, title: '未分节' });
     for (const section of sections) {
       const items = snap.items.filter(i => section.id ? i.section_id === section.id : !known.has(i.section_id));
-      if (!items.length && section.kind === 'question') continue;
-      blocks.push({ heading: true, html: `<header class="paper-section"><h2>${esc(section.title)}</h2>${section.intro ? richToHtml(section.intro) : ''}</header>` });
+      blocks.push({ heading: true, html: `<header class="paper-section"><h2>${esc(section.title || "未命名分节")}</h2>${section.intro ? richToHtml(section.intro) : ''}</header>` });
+      if (section.kind && section.kind !== 'question') continue;
       for (const item of items) blocks.push({ html: itemHtml(item, ++number), breakBefore: Boolean(effective(item).page_break_before) });
     }
-    const cover = options.cover ? `<div class="layout-paper paper-cover"><div>${esc(options.pretitle || '')}</div><h1>${esc(options.title)}</h1><h2>${esc(options.subtitle || '')}（${VERSIONS[version]}）</h2><footer>${esc(options.creator || '')}</footer></div>` : '';
-    const measurement=document.createElement('div');measurement.className='paper-measure';measurement.innerHTML=blocks.map(b=>`<div>${b.html}</div>`).join('');stage.appendChild(measurement);
+    const title = (options.title || '').trim() || '习题课讲义';
+    const cover = options.cover ? `<div class="layout-paper paper-cover"><h1>${esc(title)}</h1><footer>${esc((options.creator || '').trim() || '题库示例')}<br>${esc(new Date().toLocaleDateString('zh-CN',{dateStyle:'long'}))}</footer></div>` : '';
+    // Measure outside the zoomed stage at print scale. Include margins exactly once.
+    const measurement = document.createElement('div');
+    measurement.className = 'paper-measure';
+    measurement.innerHTML = blocks.map(b => `<div>${b.html}</div>`).join('');
+    canvas.appendChild(measurement);
     measurement.querySelectorAll('.paper-choices.auto').forEach(c => {
-      const widths = [...c.children].map(el => { const range = document.createRange(); range.selectNodeContents(el); return range.getBoundingClientRect().width / Number($('[data-zoom]').value); });
-      if (c.children.length === 4 && widths.every(w => w < (measurement.clientWidth - 60) / 4)) c.classList.add('horizontal');
+      const labels = Array.from(c.children, el => el.querySelector('b').textContent).join('');
+      const fraction = labels === 'A.B.C.D.' ? .25 : labels === 'A.B.C.' ? .4 : 0;
+      const limit = c.getBoundingClientRect().width * fraction - parseFloat(getComputedStyle(c).fontSize);
+      if (limit > 0 && [...c.children].every(el => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getBoundingClientRect().width < limit;
+      })) c.classList.add('horizontal');
     });
-    [...measurement.children].forEach((el,i) => { blocks[i].height = Math.ceil(el.getBoundingClientRect().height / Number($('[data-zoom]').value)) + 8; blocks[i].html = el.innerHTML; });
-    const pages = paginateBlocks(blocks, 920);
+    [...measurement.children].forEach((el,i) => {
+      blocks[i].height = el.getBoundingClientRect().height;
+      blocks[i].html = el.innerHTML;
+    });
+    const capacity = measurement.getBoundingClientRect().height;
+    const pages = paginateBlocks(blocks, capacity);
+    measurement.remove();
     if (run !== painting) return;
-    const label = `<span>${esc(options.title)}</span><span>${VERSIONS[version]}</span>`;
-    stage.innerHTML = cover + pages.map((page,n) => `<div class="layout-paper"><div class="paper-header">${label}</div><div class="paper-body">${page.map(b => b.html).join('')}</div><div class="paper-footer">第 ${n+1} 页（快速预览）</div></div>`).join('');
+    const label = `<span>${esc(options.pretitle)}</span><span>${esc(title)}</span><span>${VERSIONS[version]}</span>`;
+    stage.innerHTML = cover + pages.map((page,n) => `<div class="layout-paper"><div class="paper-header">${label}</div><div class="paper-body">${page.map(b => b.html).join('')}</div><div class="paper-footer">第 ${n+1} 页 / 共 ${pages.length} 页</div></div>`).join('');
     canvas.scrollTop=scrollTop;canvas.scrollLeft=scrollLeft;
     if (!blocks.length) stage.innerHTML = '<div class="layout-empty">题单中还没有题目，请返回题单添加。</div>';
-    if (mode === 'quick') $('[data-status]').textContent = `预计 ${pages.length + (options.cover ? 1 : 0)} 页`;
+    const estimate = pages.length + (options.cover && pages.length ? 1 : 0);
+    const note = pdf?.pages ? `，PDF 校样 ${pdf.pages} 页`
+      : blocks.some(b => b.height > capacity) ? '，有内容超出单页，请核对 PDF 校样'
+      : stage.querySelector('.tex-src, .katex-error') ? '，部分公式未渲染，请核对 PDF 校样' : '';
+    $('[data-status]').textContent = `预计 ${estimate} 页${note}`;
     const papers=[...stage.querySelectorAll('.layout-paper')];
     $('[data-page-nav]').innerHTML=papers.map((paper,n)=>`<button class="layout-page-thumb ${paper.querySelector('.paper-question.selected')?'active':''}" data-page-index="${n}" aria-label="跳到${paper.classList.contains('paper-cover')?'封面':'第'+(n+(options.cover?0:1))+'页'}"><span aria-hidden="true">▤</span>${paper.classList.contains('paper-cover')?'封面':'第'+(n+(options.cover?0:1))+'页'}</button>`).join('');
     $('[data-page-nav]').hidden=mode!=='quick'||papers.length<2;
@@ -188,6 +226,10 @@ export default async function mount(root, ctx) {
       el.onclick = e=>{if(!e.target.closest('[data-paper-drag],[data-space-resize]'))pick();};
       el.onkeydown = e => { if(e.target===el&&e.key==='Enter')pick(); };
     });
+    // A new edition can load additional symbol fonts, even after KaTeX is ready.
+    if (document.fonts?.status === 'loading') {
+      document.fonts.ready.then(() => { if (run === painting) paint(); });
+    }
     // Late image dimensions must trigger another measurement.
     stage.querySelectorAll('img').forEach(img => { if (!img.complete) img.onload = () => { if (run === painting) paint(); }; });
   }
@@ -196,7 +238,8 @@ export default async function mount(root, ctx) {
     dirty = false; saveState = 'saved'; if (disposed) return; $('[data-save-state]').textContent = '已保存'; updateHeadState();
   }
   function showMode(next) {
-    mode = next; $('[data-pages]').hidden = mode !== 'quick'; $('[data-pdf]').hidden = mode !== 'pdf';
+    mode = next;
+    $('[data-zoom]').disabled = mode === 'pdf'; $('[data-pages]').hidden = mode !== 'quick'; $('[data-pdf]').hidden = mode !== 'pdf';
     $('[data-page-nav]').hidden=mode!=='quick'||$('[data-pages]').querySelectorAll('.layout-paper').length<2;$('[data-interaction]').textContent='';
     root.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('active', b.dataset.mode === next));
     if (mode === 'pdf') {
@@ -223,7 +266,7 @@ export default async function mount(root, ctx) {
     announce:message=>{if(disposed)return;clearTimeout(interactionTimer);$('[data-interaction]').textContent=message;interactionTimer=setTimeout(()=>{if(!disposed)$('[data-interaction]').textContent='';},3500);}
   }));
   $('[data-mode="quick"]').onclick=()=>showMode('quick');
-  $('[data-version]').onchange = () => { version = $('[data-version]').value; pdf = null; paint(); if (mode === 'pdf') showMode('pdf'); };
+  $('[data-version]').onchange = () => { version = $('[data-version]').value; pdf = null; renderItemSettings(); paint(); if (mode === 'pdf') showMode('pdf'); };
   $('[data-zoom]').onchange = () => { $('[data-pages]').style.zoom = $('[data-zoom]').value; paint(); };
   const saveNow=async()=>{try{await save();}catch(e){flash(e.message);}};
   $('[data-save]').onclick=saveNow;$('[data-retry-save]').onclick=saveNow;
@@ -265,5 +308,8 @@ export default async function mount(root, ctx) {
     finally { if (!disposed) { b.disabled = false; b.textContent = '导出讲义'; } }
   };
   renderItemSettings(); $('[data-pages]').style.zoom = '0.8'; paint();
-  loadKatex().then(() => { if (!disposed) paint(); });
+  loadKatex().then(() => {
+    if (disposed) return;
+    paint();
+  });
 }

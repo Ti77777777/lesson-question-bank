@@ -106,7 +106,7 @@ function segmentToHtml(raw) {
   raw = raw.replace(/\\begin\{center\}\s*/g, '').replace(/\s*\\end\{center\}/g, '')
     .replace(/^[ \t]+/gm, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n')
     .replace(/\\blankbox\b/g, '（　）')
-    .replace(/\\blankline(?:\[[^\]]*\])?/g, '________');
+    .replace(/\\blankline\b(?:\[[^\]]*\])?(?:\{\})?/g, '________');
   let out = '';
   let last = 0;
   let match;

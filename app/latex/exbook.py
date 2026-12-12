@@ -417,7 +417,7 @@ def _cut_safely(text: str, limit: int) -> str:
 
 
 
-def _hint_latex(item: dict, version: dict) -> str | None:
+def student_hint_text(item: dict, version: dict) -> str | None:
     """学生版提示：keyword 取 key_step 前半句，full 取 probe。"""
     level = item.get("hint_level") or "none"
     teaching = version.get("teaching") or {}
@@ -434,15 +434,27 @@ def _hint_latex(item: dict, version: dict) -> str | None:
         return None
     if text[-1] not in "。？！?!；;":
         text += "。"
-    return "\\hinttext{" + text + "}"
+    return text
 
 
 def _student_hint(item: dict, version: dict) -> str | None:
-    hint = _hint_latex(item, version)
+    hint = student_hint_text(item, version)
     if hint:
         # 左对齐短提示，并禁止在题干与提示之间分页。
-        return r"\par\nopagebreak[4]{\small\raggedright " + hint + r"\par}"
+        return r"\par\nopagebreak[4]{\small\raggedright \hinttext{" + hint + r"}\par}"
     return None
+
+
+def preview_fields(item: dict, entry: dict) -> dict:
+    """Share print-only transformations with the editable browser preview."""
+    version = entry.get("version") or {}
+    return {
+        "stem": _stem_latex(version),
+        "hint": student_hint_text(item, version),
+        "answer": _answer_text(version),
+        "subkeys": [str(sub.get("key")) for sub in _selected_subquestions(version, item)],
+        "solutions": [sol["id"] for sol in _selected_solutions(entry, item)],
+    }
 
 
 def _item_block(snapshot: dict, item: dict, version: str, number: int,
@@ -464,7 +476,10 @@ def _item_block(snapshot: dict, item: dict, version: str, number: int,
     source = entry.get('source_label') or (teaching.get('source_label') if isinstance(teaching, dict) else None)
     source_label = ("{\\footnotesize\\color{gray}[%s]}\\par " % plain(source)
                     if source and (snapshot.get('options') or {}).get('show_sources') else '')
-    if item.get("keep_together"):
+    # By default a writing area travels with its question. An explicit
+    # opt-out still allows breaks, and samepage can split oversized items.
+    keep = item.get("keep_together", version == "student" and bool(item.get("space_mm")))
+    if keep:
         parts.append("\\begin{samepage}")
     parts.append("\\qitem\\relax " + optional + source_label + _stem_latex(qversion) + score)
 
@@ -507,7 +522,7 @@ def _item_block(snapshot: dict, item: dict, version: str, number: int,
                                      snapshot.get("options"), mode))
 
     parts.append("\\par")
-    if item.get("keep_together"):
+    if keep:
         parts.append("\\end{samepage}")
     return _map_inline_images("\n".join(parts), entry.get("assets"), available)
 

@@ -96,8 +96,8 @@
       "sha256": "aaebc41f653764f5bd8eadbcae135ba478a0d29a75c2f059289cbf527343cc71"
     },
     "app/api/layout.py": {
-      "bytes": 9098,
-      "sha256": "41a8fae1c240d8326d87fd10078931ad215e09057894dc2b219afa2ffc272bce"
+      "bytes": 9258,
+      "sha256": "1ff97945fc7c84ce0e56be9e3e8cdcb2d1ab7fb19cc8412c5b16a695af5bc747"
     },
     "app/api/roster.py": {
       "bytes": 12524,
@@ -140,8 +140,8 @@
       "sha256": "269fdf61b9ff247317a561134f5131336e8ed0d1266f66c2e3a22c82039de423"
     },
     "app/latex/exbook.py": {
-      "bytes": 28327,
-      "sha256": "2e9b5a69469c9acc75931c9b47054b5547689247e00347110f442ccca3abcc07"
+      "bytes": 29028,
+      "sha256": "f52580ea890ff108691a422e73189bb3c754b58eda5eb2afa836ea697e61599a"
     },
     "app/layout.py": {
       "bytes": 4147,
@@ -180,8 +180,8 @@
       "sha256": "6fec4fdbbc0a7e4ee84fc065145b1484f7bf07da9c5498b16cfb398a200920cd"
     },
     "app/static/layout.css": {
-      "bytes": 9039,
-      "sha256": "a23406b82f1d4bca6487072e1b31d6edd96f3285f1d75299d256adf28f7a7ae1"
+      "bytes": 9921,
+      "sha256": "94a6964e0eeea18c6ab2dc5a839df881b4a15a78cf1548e84b0c37f9140eb086"
     },
     "app/static/lib/add-to-collection.js": {
       "bytes": 6485,
@@ -256,8 +256,8 @@
       "sha256": "c4af6136ead08096b57692847f7a37183165e8a25bda36591fea71dbb1836965"
     },
     "app/static/lib/math.js": {
-      "bytes": 8050,
-      "sha256": "1705f6384daa8e2eff34e0bfafb3cf813b9dedb4d903a0e90ef4abe2b8778a4b"
+      "bytes": 8061,
+      "sha256": "42d8f1c90c406354d5dbf5370df218e91020cb4496bdaabe3bb4b4f196d4199b"
     },
     "app/static/lib/navigation.js": {
       "bytes": 2184,
@@ -340,8 +340,8 @@
       "sha256": "f52ce86d7d695943bf57cb42652868342ca96b4123293bb6e8aadd8115ff68f0"
     },
     "app/static/pages/layout.js": {
-      "bytes": 29866,
-      "sha256": "24cba4952aa67c9d31379df3e5bc1cb734c2dfda6b420e81e1457ee351e62f81"
+      "bytes": 31388,
+      "sha256": "f4e8a20ef5375b2d7f015b2970d1a851a5090753099b158082ab0389f6f3d9eb"
     },
     "app/static/pages/question-new.js": {
       "bytes": 38577,
@@ -384,8 +384,8 @@
       "sha256": "9179ed13e2f25a0020b6847add7ac2ce46032e0888948e6523d54defe3508d9b"
     },
     "CHANGELOG.md": {
-      "bytes": 71160,
-      "sha256": "6df5257d4eab3c698b80ec81b8c19cd722774886f3e8d617d8d6024d299872c5"
+      "bytes": 72664,
+      "sha256": "eda387ffe652f8b7a8f671a2432c71c80c64b1d34740a5313a1969a78d0a276f"
     },
     "data/schema.sql": {
       "bytes": 23385,
@@ -448,8 +448,8 @@
       "sha256": "518f272cdc25c2a66c4fb42abd1d16adadd920f045d14104bb7d7e753b28dab1"
     },
     "docs/开发与测试.md": {
-      "bytes": 2043,
-      "sha256": "9377973d7a4c9b746c876ee9455f709b3d74b677a3f80d977e30f30f041c1c52"
+      "bytes": 2234,
+      "sha256": "d6b673dd416d905f14df9779d4c54524aa4d9e434c4b5f558b07d10314e9566c"
     },
     "docs/操作说明.md": {
       "bytes": 8677,
@@ -545,7 +545,7 @@
     },
     "package.json": {
       "bytes": 195,
-      "sha256": "1ae1d29846370276bbf910c6c6846a9aadde7d0a66479fb97e209797de9282e4"
+      "sha256": "d1386625a3bfefb7aaf985aff0f08af17eedc533cafc7a0b8436cbdf29b89296"
     },
     "README.md": {
       "bytes": 5650,
@@ -588,8 +588,8 @@
       "sha256": "7281fd47f9d2136f5d2ae2646f98474874236540a58fb1f19aa0a780b47b34fe"
     },
     "tests/browser_layout.mjs": {
-      "bytes": 3943,
-      "sha256": "3bfe05472005b2623f392a626135cce88c30aea07cef27eb2972258ee3c6331a"
+      "bytes": 6731,
+      "sha256": "5f09e6ea765d237adb3daa3d761ade3e46b1cbe0396e419e8e7a1b028187db19"
     },
     "tests/test_ai.py": {
       "bytes": 48601,
@@ -648,8 +648,8 @@
       "sha256": "dc97419bd75906bfb1cfa7fc7f873acdfb443b3781116cf5040bb2ddeec57d7d"
     },
     "tests/test_layout.py": {
-      "bytes": 19501,
-      "sha256": "8e9bd01330aa9bab4adf358a540e4953e69cf2b0bfa13742bac76e5f388d9afb"
+      "bytes": 21644,
+      "sha256": "853736d6d2671f018261a33be77b0ccd25959aca41e4024980cad4bbd3b84279"
     },
     "tests/test_layout_preview.mjs": {
       "bytes": 2312,
@@ -664,8 +664,8 @@
       "sha256": "95d3c6a3331fb14f28ce1980008ced71ed601ea05a64f0a7038a31f219e85ed1"
     },
     "tests/test_math_import.mjs": {
-      "bytes": 1043,
-      "sha256": "ecff3331cdeea66a2d56c885dd18372ed5d761b2a90a23029e7817181b4d7f13"
+      "bytes": 1194,
+      "sha256": "0126738d5d1251055798ae8f9672cbde22468f8cacc3c67ae5df34b51ca60780"
     },
     "tests/test_math_notation.mjs": {
       "bytes": 1850,

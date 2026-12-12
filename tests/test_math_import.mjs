@@ -14,4 +14,6 @@ const complex = '\\begin{tabular}{cc}\\multicolumn{2}{c}{复杂表}\\end{tabular
 assert(!richToHtml(complex).includes('<table'));
 assert(!richToHtml('\\begin{tabular}{cc}只有一格\\end{tabular}').includes('<table'));
 assert(richToHtml('填空\\blankbox').includes('（　）'));
-console.log('10 imported-rich-text checks passed');
+assert.equal(richToHtml('填空\\blankline{}。'), '填空________。');
+assert.equal(richToHtml('填空\\blankline[3em]{}。'), '填空________。');
+console.log('12 imported-rich-text checks passed');

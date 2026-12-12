@@ -81,6 +81,8 @@ def view(req):
                              (req.params['cid'],))
     return {'snapshot': snap, 'layout': saved, 'revision': stamp,
             'base_items': base_items,
+            'preview': {i['id']: exbook.preview_fields(i, snap['question_versions'][i['question_version_id']])
+                        for i in snap['items']},
             'draft_scope': db.rel_to_root(db.DB_PATH) + ':' + str(db.scalar("SELECT value FROM meta WHERE key='created_at'"))}
 
 

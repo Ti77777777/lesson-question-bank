@@ -127,6 +127,44 @@ class LayoutTest(unittest.TestCase):
                 self.assertEqual(build._leak_check(
                     snap, body + version['teaching'][teaching_key])[0], 'leaked')
 
+    def test_writing_space_follows_question_by_default_with_explicit_opt_out(self):
+        snap = build.make_snapshot(self.cid)
+        item = snap['items'][0]
+        item['space_mm'] = 40
+        student = exbook.render_body(snap, None, 'student')
+        self.assertLess(student.index(r'\begin{samepage}'), student.index(r'\qitem'))
+        self.assertLess(student.index(r'\answerspace{40}'), student.index(r'\end{samepage}'))
+        for edition in ('answer', 'teacher'):
+            text = exbook.render_body(snap, None, edition)
+            self.assertNotIn('samepage', text)
+            self.assertNotIn('answerspace', text)
+        item['keep_together'] = False
+        self.assertNotIn('samepage', exbook.render_body(snap, None, 'student'))
+        del item['keep_together']
+        item['space_mm'] = 0
+        self.assertNotIn('samepage', exbook.render_body(snap, None, 'student'))
+
+    def test_browser_fields_share_print_answer_blank_hint_and_selected_parts(self):
+        view = api_layout.view(req({'cid': self.cid}))
+        preview = view['preview'][self.iid]
+        self.assertTrue(preview['stem'].endswith(r'\blankline'))
+        self.assertIsNone(preview['hint'])
+        snap = view['snapshot']
+        item = snap['items'][0]
+        item.update(hint_level='keyword', subq_keys=['2'], solution_id='s2')
+        entry = snap['question_versions'][item['question_version_id']]
+        entry['version'].update(qtype='single', answer='$1$', answer_keys=['C'],
+                                teaching={'key_step': '求导。后文不显示。'},
+                                subquestions=[{'key': '1'}, {'key': '2'}])
+        entry['solutions'] = [{'id': 's1'}, {'id': 's2'}]
+        fields = exbook.preview_fields(item, entry)
+        self.assertEqual(fields['answer'], '$1$（选 C）')
+        self.assertEqual(fields['hint'], '求导。')
+        self.assertEqual(fields['subkeys'], ['2'])
+        self.assertEqual(fields['solutions'], ['s2'])
+        self.assertIn(fields['answer'], exbook.render_body(snap, None, 'answer'))
+        self.assertIn(r'\hinttext{求导。}', exbook.render_body(snap, None, 'student'))
+
     def test_saved_layout_drives_snapshot_and_student_export(self):
         cfg = {'options': {'cover': False, 'title': '新标题', 'options_layout': 'vertical'}, 'items': {self.iid: {'space_mm': 45, 'page_break_before': True, 'keep_together': True}}}
         api_layout.save(req({'cid': self.cid}, cfg))
