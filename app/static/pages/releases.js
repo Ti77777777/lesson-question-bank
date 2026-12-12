@@ -1,4 +1,4 @@
-/* 导出与归档：发布物列表、双版本 PDF 链接、检查结果与快照下载。 */
+/* 讲义归档：发布物列表、双版本 PDF 链接、检查结果与快照下载。 */
 
 import { openRegisterUsage } from '../lib/register-usage.js';
 import { api, fileUrl } from '../lib/api.js';
@@ -21,13 +21,13 @@ export default async function mount(root, ctx) {
   root.innerHTML = `
     <div class="page-head">
       <div>
-        <h1 class="page-title">导出与归档</h1>
+        <h1 class="page-title">讲义归档</h1>
 
       </div>
       <div class="page-head-actions">
         ${contextHelp('导出与使用说明','<p>快速预览和 PDF 校样用于检查排版；在题单中导出后，正式讲义才会归档到这里。</p><p>「登记使用」记录讲义实际用于哪个班级或学生，不会发送文件。</p>')}
         <button type="button" class="btn" id="release-refresh">刷新</button>
-        <a class="btn btn-primary" href="#/collections">去题单生成</a>
+        <a class="btn btn-primary" href="#/collections">前往题单</a>
       </div>
     </div>
     <div class="results-head" style="margin-top:16px;"><span class="total" id="release-total"></span></div>
@@ -41,7 +41,7 @@ export default async function mount(root, ctx) {
 
   function render() {
     if (!items.length) {
-      listEl.innerHTML = `<div class="card-body">${emptyState('还没有导出记录', '在题单中完成导出后，可在这里下载讲义。')}</div>`;
+      listEl.innerHTML = `<div class="card-body">${emptyState('暂无导出记录')}</div>`;
       return;
     }
     listEl.innerHTML = `<div class="table-wrap"><table class="table">

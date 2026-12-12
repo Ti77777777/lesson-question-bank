@@ -33,7 +33,7 @@ function renderLibrary(el, meta) {
     countRow('题目', counts.questions),
     countRow('题单', counts.collections),
     countRow('资料', counts.sources),
-    countRow('发布物', counts.releases),
+    countRow('已导出讲义', counts.releases),
     countRow('待整理', counts.inbox_pending),
   ])}`;
 }
@@ -73,8 +73,7 @@ export default async function mount(root, ctx) {
     </section>
 
     <section class="card">
-      <div class="card-head"><h2>备份</h2></div>
-      <details class="compact-fold" id="system-backup"><summary>备份与恢复</summary><div class="card-body" id="backup-panel"></div></details>
+      <details class="compact-card" id="system-backup"><summary>备份与恢复</summary><div class="card-body" id="backup-panel"></div></details>
     </section>
 
     <section class="card">

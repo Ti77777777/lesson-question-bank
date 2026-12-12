@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {renderTimeSummary} from '../app/static/pages/collection.js';
 import assert from 'node:assert/strict';
 import {bindPanels, bindMenus, importTabs} from '../app/static/lib/navigation.js';
 import {revealField} from '../app/static/lib/field-folds.js';
@@ -37,4 +38,22 @@ test('import navigation retains original routes and selects the explicit destina
   const html=importTabs('/question/new');
   for(const route of ['/ai','/question/new','/inbox'])assert.ok(html.includes(`href="#${route}"`));
   assert.equal((html.match(/aria-current="page"/g)||[]).length,1);
+});
+
+test('empty time estimates do not show a zero budget or progress bar', () => {
+  const html = renderTimeSummary({count: 2, timed_solve: 0, timed_explain: 0});
+  assert.match(html, /暂无数据/);
+  assert.match(html, /设置课时/);
+  assert.doesNotMatch(html, /time-bar|0 分钟|0<small>/);
+});
+
+test('partial time estimates preserve explicit zero and show the number of timed items', () => {
+  const check = {count: 2, timed_solve: 1, timed_explain: 2, time_solve: 0, time_explain: 9, budget: 10};
+  const html = renderTimeSummary(check);
+  assert.match(html, /0<small>分/);
+  assert.match(html, /已填作答 1\/2 题/);
+  assert.doesNotMatch(html, /超过课时|设置课时/);
+  const full = renderTimeSummary({...check, timed_solve: 2, time_solve: 1});
+  assert.match(full, /超过课时/);
+  assert.doesNotMatch(full, /已填用时/);
 });

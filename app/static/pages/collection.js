@@ -19,6 +19,39 @@ import {openSwapQuestion} from '../lib/swap-question.js';
 import {updateEntry,updateMarkup} from '../lib/version-updates.js';
 import {usageOperations} from '../lib/usage-state.js';
 
+export function renderTimeSummary(check, itemCount, duration) {
+  const count = check?.count ?? itemCount;
+  const solve = Number(check?.time_solve ?? 0);
+  const explain = Number(check?.time_explain ?? 0);
+  const budget = Number(check?.budget ?? duration ?? 0);
+  const timedSolve = check?.timed_solve ?? (solve > 0 ? count : 0);
+  const timedExplain = check?.timed_explain ?? (explain > 0 ? count : 0);
+  const hasTime = timedSolve + timedExplain > 0;
+  const partial = timedSolve < count || timedExplain < count;
+  const minutes = (value, timed) => timed ? `${esc(num(value))}<small>分</small>` : '—';
+  const total = solve + explain;
+  const ratio = budget > 0 ? total / budget : 0;
+  const over = budget > 0 && total > budget * 0.9;
+
+  return `
+    <div class="check-stat-row">
+      <div class="check-stat"><span class="k">题量</span><span class="v">${esc(num(count))}</span></div>
+      <div class="check-stat"><span class="k">作答</span><span class="v">${minutes(solve, timedSolve)}</span></div>
+      <div class="check-stat"><span class="k">讲解</span><span class="v">${minutes(explain, timedExplain)}</span></div>
+    </div>
+
+    <div class="time-summary">
+      <div class="mini-title">
+        <span>${hasTime && partial ? '已填用时' : '预计用时'}</span>
+        <span class="mono">${hasTime ? `${esc(num(total))}${budget ? ' / ' + esc(num(budget)) : ''} 分钟` : '暂无数据'}</span>
+      </div>
+      ${budget && hasTime ? `<div class="time-bar"><div class="fill ${over ? 'over' : ''}" style="width:${Math.min(100, Math.round(ratio * 100))}%;"></div></div>` : ''}
+      ${over ? '<div class="item-warn">用时已超过课时的 90%。</div>' : ''}
+      ${hasTime && partial ? `<div class="hint">已填作答 ${timedSolve}/${count} 题，讲解 ${timedExplain}/${count} 题</div>` : ''}
+      ${!budget ? '<button type="button" class="btn btn-sm" data-act="edit-collection">设置课时</button>' : ''}
+    </div>`;
+}
+
 export default async function mount(root, ctx) {
   const cid = ctx.params.id;
   let collection = {};
@@ -144,20 +177,12 @@ export default async function mount(root, ctx) {
   function renderCheck() {
     const el = $('#check-body', root);
     if (!el) return;
-    const count = check?.count ?? items.length;
-    const solve = Number(check?.time_solve ?? 0);
-    const explain = Number(check?.time_explain ?? 0);
-    const budget = Number(check?.budget ?? collection.duration_min ?? 0);
-    const total = solve + explain;
-    const ratio = budget > 0 ? total / budget : 0;
-    const over = budget > 0 && total > budget * 0.9;
-
     const spread = check?.difficulty_spread || {};
     const maxCount = Math.max(1, ...[1, 2, 3, 4, 5].map((n) => Number(spread[String(n)] ?? spread[n] ?? 0)));
 
     const duplicates = Array.isArray(check?.duplicates) ? check.duplicates : [];
     const unreviewed = Array.isArray(check?.unreviewed) ? check.unreviewed : [];
-    const missing = Array.isArray(check?.missing) ? check.missing : [];
+    const missing = check?.coverage_issues ?? check?.missing ?? [];
     const coverage = check?.coverage || {};
     const knowledge = Array.isArray(coverage.knowledge) ? coverage.knowledge : [];
     const methods = Array.isArray(coverage.method) ? coverage.method : [];
@@ -165,17 +190,7 @@ export default async function mount(root, ctx) {
     const itemById = (id) => items.find((row) => row.id === id);
 
     el.innerHTML = `
-      <div class="check-stat-row">
-        <div class="check-stat"><span class="k">题量</span><span class="v">${esc(num(count))}</span></div>
-        <div class="check-stat"><span class="k">做题</span><span class="v">${esc(num(solve))}<small>分</small></span></div>
-        <div class="check-stat"><span class="k">讲解</span><span class="v">${esc(num(explain))}<small>分</small></span></div>
-      </div>
-
-      <div>
-        <div class="mini-title"><span>时间预算</span><span class="mono" style="font-size:var(--font-13);color:${over ? 'var(--ochre)' : 'var(--faint)'};">${esc(num(total))} / ${esc(num(budget))} 分</span></div>
-        <div class="time-bar"><div class="fill ${over ? 'over' : ''}" style="width:${Math.min(100, Math.round(ratio * 100))}%;"></div></div>
-        ${over ? '<div class="item-warn">已超过时间预算的 90%。</div>' : ''}
-      </div>
+      ${renderTimeSummary(check, items.length, collection.duration_min)}
 
       <div ${duplicates.length ? '' : 'hidden'}>
         <div class="mini-title"><span>重复提示</span><span class="hint" style="font-size:var(--font-13);">${duplicates.length} 组</span></div>
@@ -187,16 +202,16 @@ export default async function mount(root, ctx) {
       </div>
 
       <div ${unreviewed.length ? '' : 'hidden'}>
-        <div class="mini-title"><span>未审校条目</span><span class="hint" style="font-size:var(--font-13);">${unreviewed.length} 条</span></div>
+        <div class="mini-title"><span>待审校</span><span class="hint" style="font-size:var(--font-13);">${unreviewed.length} 条</span></div>
         ${unreviewed.length ? `<ul class="check-list warn">${unreviewed.map((id) => {
           const item = itemById(typeof id === 'string' ? id : id.id || id.item_id);
           const qid = item?.question?.id || item?.question_id;
           return `<li>${qid ? `<a href="#/question/${esc(qid)}">${esc(itemLabel(item))}</a>` : esc(String(id))}</li>`;
-        }).join('')}</ul>` : '<div class="check-empty">题单内条目均已通过审校。</div>'}
+        }).join('')}</ul>` : '<div class="check-empty">全部通过审校</div>'}
       </div>
 
       <div ${missing.length ? '' : 'hidden'}>
-        <div class="mini-title"><span>缺项提示</span></div>
+        <div class="mini-title"><span>待完善</span></div>
         ${missing.length ? `<ul class="check-list warn">${missing.map((text) => `<li>${esc(text)}</li>`).join('')}</ul>` : '<div class="check-empty">未发现缺项。</div>'}
       </div>
       <details class="compact-fold"><summary>难度与覆盖统计</summary>      <div>
@@ -244,11 +259,11 @@ export default async function mount(root, ctx) {
       <div class="detail-top">
         <div>
           <div class="breadcrumb"><a href="#/collections">题单</a> <span class="faint">/</span> <span class="mono">${esc(cid)}</span></div>
-          <h1 class="detail-title">${esc(collection.title || '未命名题单')}<span class="qid">${esc(cid)}</span></h1>
+          <h1 class="detail-title">${esc(collection.title || '未命名题单')}</h1>
           <div class="detail-badges">
             ${badge(purpose, 'plain')}
             ${badge(collection.status === 'ready' ? '已就绪' : collection.status === 'archived' ? '已归档' : '草稿', collection.status === 'ready' ? 'pass' : 'plain')}
-            ${badge(`课时 ${esc(num(collection.duration_min))} 分钟`, 'info')}
+            ${collection.duration_min ? badge(`课时 ${num(collection.duration_min)} 分钟`, 'plain') : ''}
             ${badge(`${items.length} 题`, 'neutral')}
           </div>
           <div class="collection-head-info">
@@ -262,7 +277,7 @@ export default async function mount(root, ctx) {
           <button type="button" class="btn" data-act="undo" ${history.canUndo() ? '' : 'disabled'} title="${esc(history.peekUndo()?.label || '没有可撤销的操作')}">撤销${history.canUndo() ? '：' + esc(history.peekUndo().label) : ''}</button>
           <button type="button" class="btn" data-act="redo" ${history.canRedo() ? '' : 'disabled'} title="${esc(history.peekRedo()?.label || '没有可重做的操作')}">重做${history.canRedo() ? '：' + esc(history.peekRedo().label) : ''}</button>
           <a class="btn btn-primary" href="#/layout/${encodeURIComponent(cid)}">排版与导出</a>
-          <details class="compact-actions"><summary class="btn">更多操作</summary><div><button type="button" class="btn" data-act="edit-collection">改题单信息</button><a class="btn" href="#/releases">查看归档</a></div></details>
+          <details class="compact-actions"><summary class="btn">更多</summary><div><button type="button" class="btn" data-act="edit-collection">题单信息</button><a class="btn" href="#/releases">查看归档</a></div></details>
         </div>
       </div>
 
@@ -286,13 +301,13 @@ export default async function mount(root, ctx) {
               <div class="unsectioned-label">未分节，${loose.length} 题</div>
               <ol class="item-list">${loose.map((item, idx) => renderItem(item, idx, loose.length)).join('')}</ol>
             </div>` : ''}
-          </div>` : `<div class="card-body">${emptyState('题单还是空的', '先新增分节，再用「从题库加题」把题目放进来；也可以到题库检索，用选题篮一键成单。')}</div>`}
+          </div>` : `<div class="card-body">${emptyState('暂无题目')}</div>`}
         </section>
 
         <aside class="check-col">
           <section class="card">
             <div class="card-head">
-              <h2>组题检查</h2>${contextHelp('检查说明','<p>时间预算包含练习、讲解、过渡与预留。</p><p>疑似重复供核对，请根据教学需要决定是否保留。</p>')}
+              <h2>组题检查</h2>${contextHelp('检查说明','<p>预计用时合计作答和讲解时间。空白项不计入合计，可在每题的设置中填写。课时还需留出过渡时间。</p><p>疑似重复供核对，请根据教学需要决定是否保留。</p>')}
               <button type="button" class="btn btn-sm" data-act="check-refresh">刷新</button>
             </div>
             <div class="check-body" id="check-body">${loading('正在检查…')}</div>

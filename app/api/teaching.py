@@ -430,7 +430,7 @@ def _item_by_id(cid: str, iid: str) -> dict:
     raise ApiError(404, "not_found", f"题单条目 {iid} 不属于题单 {cid}")
 
 
-def _effective_time(item: dict) -> tuple[float, float]:
+def _effective_time(item: dict) -> tuple[float | None, float | None]:
     """时间取条目设置，缺省回落到题目自身的预计用时。"""
     solve = item["time_solve_min"]
     if solve is None:
@@ -438,7 +438,8 @@ def _effective_time(item: dict) -> tuple[float, float]:
     explain = item["time_explain_min"]
     if explain is None:
         explain = item["_q_time_explain"]
-    return float(solve or 0), float(explain or 0)
+    return (float(solve) if solve is not None else None,
+            float(explain) if explain is not None else None)
 
 
 # ---------------------------------------------------------------- 组题检查
@@ -486,11 +487,16 @@ def _build_check(collection: dict, items: list[dict]) -> dict:
     budget = collection.get("duration_min")
     total_solve = 0.0
     total_explain = 0.0
+    timed_solve = timed_explain = 0
     spread = {str(level): 0 for level in range(1, 6)}
     for item in items:
         solve, explain = _effective_time(item)
-        total_solve += solve
-        total_explain += explain
+        if solve is not None:
+            total_solve += solve
+            timed_solve += 1
+        if explain is not None:
+            total_explain += explain
+            timed_explain += 1
         think = item["_q_think"]
         if think in (1, 2, 3, 4, 5):
             spread[str(think)] += 1
@@ -533,25 +539,21 @@ def _build_check(collection: dict, items: list[dict]) -> dict:
 
     missing: list[str] = []
     if not items:
-        missing.append("题单还没有任何题目，请先加入条目")
+        missing.append("尚未添加题目")
 
     if not budget:
-        missing.append("题单未设课时（duration_min），无法核对时间预算")
+        missing.append("未设置课时")
     else:
         loaded = total_solve + total_explain
         if loaded > budget * 0.9:
-            missing.append(
-                f"课时预算不足：作答 {_fmt_min(total_solve)} 分钟 + 讲解 "
-                f"{_fmt_min(total_explain)} 分钟 = {_fmt_min(loaded)} 分钟，已超过预算 "
-                f"{_fmt_min(budget)} 分钟的 90%（{_fmt_min(budget * 0.9)} 分钟）。"
-                "课时预算含过渡与预留时间，并非只算做题时间，建议精简题目或延长课时。"
-            )
+            missing.append(f"已填用时 {_fmt_min(loaded)} 分钟，超过课时的 90%")
 
     if unreviewed:
         numbers = "、".join(str(item["_index"] + 1) for item in items
                             if item["review_state"] != "pass")
         missing.append(f"有 {len(unreviewed)} 条尚未通过审校：第 {numbers} 条")
 
+    coverage_issues = []
     # 覆盖要求：题目里已命中的标签（按 id）
     hit_ids = set()
     if question_ids:
@@ -576,17 +578,16 @@ def _build_check(collection: dict, items: list[dict]) -> dict:
                 tag = db.one("SELECT id, name, dimension FROM tag WHERE name = ?", (key,))
         if tag is None:
             label = DIM_LABEL.get(dimension, "标签") if dimension else "标签"
-            missing.append(f"覆盖要求无法核对：{label}「{key}」在标签库里找不到")
+            coverage_issues.append(f"覆盖要求无法核对：{label}「{key}」在标签库里找不到")
             continue
         if tag["id"] not in hit_ids:
             label = DIM_LABEL.get(tag["dimension"], "标签")
-            missing.append(
-                f"覆盖要求未满足：{label}「{tag['name']}」没有任何题命中，"
-                "请补入对应题目（不放宽覆盖要求）"
-            )
+            coverage_issues.append(f"尚未覆盖{label}「{tag['name']}」")
 
     return {
         "count": len(items),
+        "timed_solve": timed_solve,
+        "timed_explain": timed_explain,
         "time_solve": _num_out(total_solve),
         "time_explain": _num_out(total_explain),
         "budget": _num_out(budget) if budget else None,
@@ -594,7 +595,8 @@ def _build_check(collection: dict, items: list[dict]) -> dict:
         "duplicates": duplicates,
         "unreviewed": unreviewed,
         "coverage": coverage,
-        "missing": missing,
+        "coverage_issues": coverage_issues,
+        "missing": missing + coverage_issues,
     }
 
 

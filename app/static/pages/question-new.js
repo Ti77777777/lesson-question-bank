@@ -272,12 +272,12 @@ export default async function mount(root, ctx) {
   const draft = draftStore(metaRes.draft_scope, `new-question:${inboxId||'blank'}`), previousDraft=draft.read();
   let draftReady=false, submitted=false;
   const draftBar=document.createElement('div');draftBar.className='draft-banner';form.before(draftBar);
-  draftBar.innerHTML='<span data-draft-status>填写内容会暂存为本机草稿，提交后才录入题库。</span>';
+  draftBar.innerHTML='<span data-draft-status>本机草稿，保存题目后入库</span>';
   function keepDraft(){
     if(!draftReady||submitted)return;
     const fields=Object.fromEntries([...form.querySelectorAll('[name]')].map(el=>[el.name,el.type==='checkbox'?el.checked:el.value]));
     const ok=draft.write({fields,qtype,answerKeys:[...answerKeys],tags,options,subquestions,solutions,occurrences});
-    draftBar.querySelector('[data-draft-status]').textContent=ok?'草稿已保留在本机，尚未录入题库':'浏览器无法保留草稿，请及时保存题目';
+    draftBar.querySelector('[data-draft-status]').textContent=ok?'草稿已保存到本机，尚未入库':'浏览器无法保留草稿，请及时保存题目';
   }
   const optionList = $('#option-list', root);
   const keyList = $('#answer-key-list', root);
@@ -784,7 +784,7 @@ export default async function mount(root, ctx) {
       renderOptions();renderSubquestions();renderSolutions();renderOccurrences();renderTags();syncQtype();removeActions();keepDraft();updateFolds();
        for (const area of form.querySelectorAll("textarea[data-math-enhanced]")) area.dispatchEvent(new Event("input"));
     };
-    draftBar.querySelector('[data-discard-draft]').onclick=()=>{draft.clear();removeActions();draftBar.querySelector('[data-draft-status]').textContent='旧草稿已丢弃，可继续录入。';};
+    draftBar.querySelector('[data-discard-draft]').onclick=()=>{draft.clear();removeActions();draftBar.querySelector('[data-draft-status]').textContent='旧草稿已丢弃';};
   }
   draftReady=true;
   const changed=()=>{updateFolds();keepDraft();draftBar.querySelectorAll('button').forEach(b=>b.remove());};

@@ -90,6 +90,19 @@ class CommandTest(unittest.TestCase):
                 "action": action, "item_id": item_id, "payload": payload or {}}
 
     # ------------------------------------------------------------ 用例
+    def test_check_distinguishes_unknown_time_from_zero(self):
+        cid, _, ids = self.fixture("课时统计")
+        path = "/api/collections/" + cid
+        check = self.ok("GET", path)["check"]
+        self.assertIsNone(check["budget"])
+        self.assertEqual((check["timed_solve"], check["timed_explain"]), (0, 0))
+        self.assertNotIn("duration_min", str(check["missing"]))
+        self.ok("PATCH", "/api/items/" + ids[0], {"time_solve_min": 0, "time_explain_min": 3})
+        self.ok("PATCH", "/api/items/" + ids[1], {"time_solve_min": 2.5})
+        check = self.ok("GET", path + "/check")
+        self.assertEqual((check["timed_solve"], check["timed_explain"]), (2, 1))
+        self.assertEqual((check["time_solve"], check["time_explain"]), (2.5, 3))
+
     def test_01_remove_then_restore_keeps_identity_and_settings(self):
         cid, sid, ids = self.fixture("撤销 A")
         before = self.ok("GET", "/api/collections/%s" % cid)["items"]

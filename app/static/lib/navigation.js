@@ -1,6 +1,6 @@
 import { esc } from './dom.js';
 
-export const IMPORT_LINKS = [['/ai', '导入试卷'], ['/question/new', '手工录题'], ['/inbox', '收题箱']];
+export const IMPORT_LINKS = [['/ai', '试卷导入'], ['/question/new', '手工录题'], ['/inbox', '收题箱']];
 export function importTabs(path) {
   return `<nav class="page-tabs" aria-label="导入方式">${IMPORT_LINKS.map(([url, name]) => `<a class="btn ${path === url ? 'active' : ''}" href="#${url}" ${path === url ? 'aria-current="page"' : ''}>${name}</a>`).join('')}</nav>`;
 }
@@ -35,5 +35,5 @@ export function bindPanels(root, { initial = '', onChange = () => {} } = {}) {
 }
 
 export function panelLinks(items) {
-  return `<nav class="page-tabs" aria-label="使用记录栏目">${items.map(([id,name]) => `<button class="btn" type="button" data-panel-link="${esc(id)}">${esc(name)}</button>`).join('')}</nav>`;
+  return `<nav class="page-tabs" aria-label="教学管理栏目">${items.map(([id,name]) => `<button class="btn" type="button" data-panel-link="${esc(id)}">${esc(name)}</button>`).join('')}</nav>`;
 }

@@ -55,7 +55,7 @@ export default async function mount(root, ctx) {
     <div class="page-head search-heading">
       <div><h1 class="page-title">题库检索</h1>
         </div>
-      <div class="row-actions"><details class="compact-actions"><summary class="btn">更多操作</summary><div><a class="btn" href="#/sources">管理试卷信息</a></div></details><button type="button" class="btn" id="search-add-collection">加入已有题单</button></div>
+      <div class="row-actions"><a class="btn" href="#/sources">管理试卷</a><button type="button" class="btn" id="search-add-collection">加入已有题单</button></div>
     </div>
     <div class="search-layout">
     <aside class="search-tag-sidebar" id="search-tag-sidebar" aria-label="知识点与方法标签筛选"></aside>

@@ -27,23 +27,21 @@ export default async function mount(root, ctx) {
   root.innerHTML = `
     <div class="page-head">
       <div>
-        <h1 class="page-title">使用记录</h1>
+        <h1 class="page-title">教学管理</h1>
 
       </div>
       <div class="page-head-actions">${contextHelp('使用说明','<p>姓名可以重复，请按学号、工号或系统编号区分。选择教师可筛选其班级和学生，不代表登录权限。</p><p>练习安排记录计划；登记使用记录实际用过的讲义和题目。</p><p>班级、小组和学生的使用记录分别统计，不互相继承；没有记录不代表学生从未做过。</p><p>改名保留原档案。转班时选用已有学生加入新班，再从旧班移出，历史记录保留。</p>')}</div>
     </div>
 
-    ${panelLinks([['records','使用记录'],['roster','名单管理'],['plans','练习安排'],['recent','已用题查询']])}
-    <div class="scope-toolbar" data-teacher-scope></div>
+    ${panelLinks([['records','授课记录'],['roster','班级与学生'],['plans','练习安排'],['recent','已用题目']])}
+    <div class="scope-toolbar" data-teacher-scope>
+      <label class="record-filter">授课对象<select data-record-audience data-audience-select><option value="">全部对象</option></select></label>
+    </div>
     <div style="display:grid;gap:28px;">
       <section data-panel="roster">
-        <div class="spread" style="margin-bottom:10px;">
-          <h2 class="section-title">班级、小组与学生</h2>
-        </div>
         <div class="panel-grid">
           <section class="card"><div id="audience-list">${loading()}</div></section>
-          <aside><details class="card panel-form compact-card" data-create-fold="audience"><summary>添加班级或学生</summary>
-            <div class="card-head"><h3 id="audience-form-title">添加班级</h3></div>
+          <aside><details class="card panel-form compact-card" data-create-fold="audience"><summary>添加班级、小组或学生</summary>
             <form id="audience-form" class="card-body">
               <label class="field"><span>添加类型</span>
                 <select name="kind">${Object.entries(AUDIENCE_KINDS).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select>
@@ -61,13 +59,9 @@ export default async function mount(root, ctx) {
       </section>
 
       <section data-panel="plans">
-        <div class="spread" style="margin-bottom:10px;">
-          <h2 class="section-title">练习安排</h2>
-        </div>
         <div class="panel-grid">
           <section class="card"><div id="assignment-list">${loading()}</div></section>
           <aside><details class="card panel-form compact-card" data-create-fold="assignment"><summary>新建练习安排</summary>
-            <div class="card-head"><h3>新建练习安排</h3></div>
             <form id="assignment-form" class="card-body">
               <label class="field"><span>练习名称<span class="req">*</span></span>
                 <input type="text" name="title" placeholder="如 单调性课后巩固">
@@ -91,13 +85,9 @@ export default async function mount(root, ctx) {
       </section>
 
       <section data-panel="records">
-        <div class="spread" style="margin-bottom:10px;">
-          <h2 class="section-title">实际使用</h2><label class="record-filter">教学对象<select data-record-audience data-audience-select><option value="">全部对象</option></select></label>
-        </div>
         <div class="panel-grid">
           <section class="card"><div id="usage-list">${loading()}</div></section>
           <aside><details class="card panel-form compact-card" data-create-fold="usage"><summary>登记使用</summary>
-            <div class="card-head"><h3>登记讲义使用</h3></div>
             <form id="usage-form" class="card-body">
               <label class="field"><span>班级、小组或学生<span class="req">*</span></span>
                 <select name="audience_id" data-audience-select></select>
@@ -106,7 +96,7 @@ export default async function mount(root, ctx) {
                 <select name="release_id" id="usage-release"></select>
               </label>
               <div class="inline-fields two">
-                <label class="field"><span>实际使用日期<span class="req">*</span></span>
+                <label class="field"><span>使用日期<span class="req">*</span></span>
                   <input type="date" name="used_on" value="${todayISO()}">
                 </label>
                 <label class="field"><span>用途</span>
@@ -114,7 +104,7 @@ export default async function mount(root, ctx) {
                 </label>
               </div>
               <div>
-                <span class="field-label">实际使用的题目</span>
+                <span class="field-label">使用题目</span>
                 <div id="usage-items" class="stack-sm"><span class="hint">选择已生成讲义后列出导出时的题目。</span></div>
               </div>
               <label class="field"><span>备注</span><textarea name="note" rows="2" placeholder="如 只讲了例题，练习留作作业"></textarea></label>
@@ -125,9 +115,6 @@ export default async function mount(root, ctx) {
       </section>
 
       <section data-panel="recent">
-        <div class="spread" style="margin-bottom:10px;">
-          <h2 class="section-title">查询已用题目</h2>
-        </div>
         <section class="card">
           <div class="card-head">
             <form class="row" id="recent-form" style="gap:8px;">
@@ -141,14 +128,13 @@ export default async function mount(root, ctx) {
             </form>
           </div>
           <div class="card-body" id="recent-result">
-            <div class="hint">选择一个班级、小组或学生，查看近期用过的题目与题单。</div>
+            <div class="hint">请选择班级、小组或学生。</div>
           </div>
         </section>
       </section>
     </div>
   `;
 
-  $('[data-teacher-scope]',root).append($('.record-filter',root));
   bindPanels(root,{initial:ctx.query.view||'records',onChange:id=>{$('.record-filter',root).hidden=id!=='records';const url=new URL(location.href);url.hash='/usage?view='+id;history.replaceState(history.state,'',url);}});
   $('[data-record-audience]',root).onchange=()=>renderUsages();
 
@@ -215,7 +201,6 @@ export default async function mount(root, ctx) {
       student: ['添加学生', '学生姓名', '如 张同学'],
     };
     const [title, label, placeholder] = fields[kind] || fields.class;
-    $('#audience-form-title', root).textContent = title;
     $('[data-audience-name-label]', form).innerHTML = `${label}<span class="req">*</span>`;
     // 只在输入框为空时更新示例文案，已填写的内容不因切换类型而丢失。
     if (!form.elements.name.value) form.elements.name.placeholder = placeholder;
@@ -276,7 +261,7 @@ export default async function mount(root, ctx) {
   function renderAssignments() {
     const shownAssignments=assignments.filter(row=>!selectedTeacher||audiences.some(a=>a.id===row.audience_id));
     if (!shownAssignments.length) {
-      assignmentList.innerHTML = `<div class="card-body">${emptyState('还没有练习安排', '选择题单、班级或学生，记录计划发放日期。')}</div>`;
+      assignmentList.innerHTML = `<div class="card-body">${emptyState('暂无练习安排')}</div>`;
       return;
     }
     assignmentList.innerHTML = `<div class="table-wrap"><table class="table">
@@ -378,7 +363,7 @@ export default async function mount(root, ctx) {
     const filter=$('[data-record-audience]',root).value;
     const shownUsages=usages.filter(row=>(!selectedTeacher||audiences.some(a=>a.id===row.audience_id))&&(!filter||row.audience_id===filter));
     if (!shownUsages.length) {
-      usageList.innerHTML = `<div class="card-body">${emptyState('还没有讲义使用记录', '讲义导出后，在这里登记发给谁、使用日期和实际用到的题目。')}</div>`;
+      usageList.innerHTML = `<div class="card-body">${emptyState(filter || selectedTeacher ? '未找到匹配的授课记录' : '暂无授课记录')}</div>`;
       return;
     }
     usageList.innerHTML = `<div class="table-wrap"><table class="table">

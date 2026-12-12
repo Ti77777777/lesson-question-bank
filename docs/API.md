@@ -318,9 +318,11 @@
             "unreviewed": ["ITM000002"],
             "coverage": {"knowledge": [{"id":"TAG000003","name":"单调性","count":3}],
                          "method": []},
-            "missing": []}
+            "timed_solve": 6, "timed_explain": 6, "coverage_issues": [], "missing": []}
 }
 ```
+
+组题检查的 `timed_solve` 和 `timed_explain` 分别统计已填写作答和讲解时间的题数。条目未填时取题目自身的估时，两处都未填写时不计数，明确填写的 0 会计数。`coverage_issues` 单列知识点与方法的覆盖问题，`missing` 仍包含完整提示。
 
 `check` 的 `budget` 取题单 `duration_min`，`time_solve + time_explain` 超过 `budget × 0.9` 时在 `missing` 里给出提示（预算含过渡与预留，不只看做题时间）。
 

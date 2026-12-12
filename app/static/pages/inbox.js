@@ -46,23 +46,19 @@ export default async function mount(root, ctx) {
         <div id="inbox-list">${loading()}</div>
       </section>
 
-      <aside><details class="card inbox-form compact-card" id="inbox-register"><summary>登记资料</summary>
-        <div class="card-head">
-          <h2>登记一条资料</h2>
-          ${contextHelp('录入说明','<p>粘贴原始文字，或登记文件名。识别不清的地方照原样保留。</p><p>来源线索不清楚时可以留空，整理入库前再核对。</p>')}
-        </div>
+      <aside><details class="card inbox-form compact-card" id="inbox-register"><summary>新增资料</summary>
         <form id="inbox-form" novalidate>
           <div class="card-body">
             <label class="field">
-              <span>原始文字</span>
-              <textarea name="raw_text" rows="7" placeholder="把题干、答案或截图里的文字原样贴进来，公式可用 $...$ 写 LaTeX。"></textarea>
+              <span>题目内容</span>
+              <textarea name="raw_text" rows="7" placeholder="粘贴题目或原始资料"></textarea>
             </label>
             <label class="field">
               <span>文件名</span>
               <input type="text" name="file_name" placeholder="如 2024学年高一期末.pdf">
             </label>
             <label class="field">
-              <span>来源线索</span>
+              <span>来源</span>
               <input type="text" name="source_hint" placeholder="如 2024 学年期末，第 12 题">
             </label>
             <label class="field">
@@ -75,7 +71,8 @@ export default async function mount(root, ctx) {
             </label>
           </div>
           <div class="card-foot">
-            <button type="submit" class="btn btn-primary" id="inbox-submit">登记到收题箱</button>
+            ${contextHelp('录入说明','<p>原文和文件名至少填写一项。公式可用 $...$ 表示，来源可留空。</p>')}
+            <button type="submit" class="btn btn-primary" id="inbox-submit">保存资料</button>
           </div>
         </form>
       </details></aside>
@@ -95,11 +92,8 @@ export default async function mount(root, ctx) {
   function renderItems() {
     if(initialForm){$('#inbox-register',root).open=!total;initialForm=false;}
     if (!items.length) {
-      const title = status ? `没有「${INBOX_STATUS[status]}」的条目` : '收题箱是空的';
-      const hint = status
-        ? '可以切换状态，或登记新资料。'
-        : '粘贴原文或登记文件名后保存。';
-      listEl.innerHTML = emptyState(title, hint);
+      const title = status ? `没有「${INBOX_STATUS[status]}」的条目` : '暂无资料';
+      listEl.innerHTML = emptyState(title);
       return;
     }
 
@@ -120,7 +114,7 @@ export default async function mount(root, ctx) {
         <div class="inbox-raw ${canExpand ? 'clamped' : ''}" data-rich>${esc(raw || '（没有原始文字，仅登记了文件）')}</div>
 
         <div class="inbox-meta">
-          <span><span class="k">来源线索</span>${esc(item.source_hint || '待确认')}</span>
+          <span><span class="k">来源</span>${esc(item.source_hint || '待确认')}</span>
           <span><span class="k">文件</span>${esc(item.file_name || '未登记')}</span>
           ${item.operator ? `<span><span class="k">录入</span>${esc(item.operator)}</span>` : ''}
           ${item.updated_at ? `<span><span class="k">更新</span>${esc(fmtDateTime(item.updated_at))}</span>` : ''}
@@ -268,7 +262,7 @@ export default async function mount(root, ctx) {
     const fileName = String(data.get('file_name') || '').trim();
     const sourceHint = String(data.get('source_hint') || '').trim();
     if (!rawText && !fileName) {
-      flash('请先贴入原始文字，或至少登记文件名；来源线索可稍后补。');
+      flash('题目内容和文件名至少填写一项。');
       form.querySelector('[name="raw_text"]').focus();
       return;
     }
@@ -281,10 +275,10 @@ export default async function mount(root, ctx) {
     };
 
     submitBtn.disabled = true;
-    submitBtn.textContent = '登记中…';
+    submitBtn.textContent = '保存中…';
     try {
       const created = await api('/api/inbox', { method: 'POST', body: payload });
-      flash(`已登记 ${created?.id || '这条资料'}，可以在左侧继续整理。`, 'ok');
+      flash(`已保存 ${created?.id || '这条资料'}。`, 'ok');
       form.reset();
       form.querySelector('[name="operator"]').value = payload.operator || '教师';
       form.querySelector('[name="raw_text"]').focus();
@@ -294,7 +288,7 @@ export default async function mount(root, ctx) {
       flash(err.message);
     } finally {
       submitBtn.disabled = false;
-      submitBtn.textContent = '登记到收题箱';
+      submitBtn.textContent = '保存资料';
     }
   });
 

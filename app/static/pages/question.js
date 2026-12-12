@@ -152,12 +152,8 @@ export default async function mount(root, ctx) {
     const methodTags = asArray(sol.method_tags || sol.tags || sol.methods).map((tag) => (
       typeof tag === 'string' ? tag : (tag?.name || tag?.id || '')
     )).filter(Boolean);
-    return `<details class="solution" ${sol.is_primary ? 'open' : ''}><summary class="solution-head">${esc(sol.label || `解法${index+1}`)}${sol.is_primary ? '（选用）' : ''}${sol.conditions ? `，适用条件：${esc(sol.conditions)}` : ''}</summary>
-      <div class="solution-head">
-        <span class="solution-label">${esc(sol.label || `解法${index + 1}`)}</span>
-        ${sol.is_primary ? badge('选用解法', 'pass') : ''}
-        ${methodTags.map((name) => badge(`方法：${name}`, 'violet')).join('')}
-      </div>
+    return `<details class="solution" ${sol.is_primary ? 'open' : ''}><summary class="solution-head">${esc(sol.label || `解法${index+1}`)}${sol.is_primary ? '（选用）' : ''}</summary>
+      ${methodTags.length ? `<div class="solution-head">${methodTags.map(name => badge(`方法：${name}`, 'violet')).join('')}</div>` : ''}
       ${sol.approach ? `<div class="hint" style="margin-bottom:4px;">思路：<span data-rich>${esc(sol.approach)}</span></div>` : ''}
       <div class="steps" data-rich>${esc(sol.steps || '（步骤待补）')}</div>
       ${sol.conditions ? `<div class="cond">适用条件：<span data-rich>${esc(sol.conditions)}</span></div>` : ''}
@@ -169,19 +165,21 @@ export default async function mount(root, ctx) {
     const result = reviewStatus[item] || lastByItem[item]?.result || 'pending';
     const last = lastByItem[item];
     return `<div class="review-row">
-      <div class="review-row-top">
-        <span class="review-name">${esc(label)}</span>
-        ${badge(reviewLabel(result), reviewTone(result))}
-      </div>
-      ${last?.note && result !== 'pass' ? `<div class="review-last">${esc(last.note)}</div>` : ''}
-      <details class="review-edit compact-fold"><summary>进行审校</summary><div class="review-controls">
+      <details class="review-edit">
+        <summary class="review-row-top">
+          <span class="review-name">${esc(label)}</span>
+          ${badge(reviewLabel(result), reviewTone(result))}
+        </summary>
+        <div class="review-controls">
         <select data-review-select="${item}" aria-label="${esc(label)}审校结论">
           ${Object.entries(REVIEW_RESULTS).map(([value, text]) => `<option value="${value}" ${value === result ? 'selected' : ''}>${text}</option>`).join('')}
         </select>
         <button type="button" class="btn btn-sm" data-review="${item}">提交</button>
       </div>
-      <input type="text" class="review-note" data-review-note="${item}" placeholder="${last?.note ? esc(last.note) : '备注（可选）'}" aria-label="${esc(label)}审校备注"></details>
-      <div class="review-last">${last ? `最近：${esc(last.reviewer || '教师')}，${esc(fmtDateTime(last.created_at))}` : '尚无审校记录'}</div>
+      <input type="text" class="review-note" data-review-note="${item}" placeholder="${last?.note ? esc(last.note) : '备注（可选）'}" aria-label="${esc(label)}审校备注">
+        <div class="review-last">${last ? `${esc(last.reviewer || '教师')}，${esc(fmtDateTime(last.created_at))}` : '尚无审校记录'}</div>
+      </details>
+      ${last?.note && result !== 'pass' ? `<div class="review-last">${esc(last.note)}</div>` : ''}
     </div>`;
   }
 
@@ -216,7 +214,6 @@ export default async function mount(root, ctx) {
     const tags = asArray(current.tags).map((tag) => (
       typeof tag === 'string' ? { id: tag, name: tag, dimension: '' } : tag
     ));
-    const statusLabel = question.status === 'inactive' ? '已停用' : '启用';
     const versionNo = current.version_no ?? 1;
     const answerText = String(current.answer || '');
     const teachRows = [
@@ -246,13 +243,13 @@ export default async function mount(root, ctx) {
       <div class="detail-top">
         <div>
           <div class="breadcrumb"><a href="#/search">题库检索</a> <span class="faint">/</span> <span class="mono">${esc(qid)}</span></div>
-          <h1 class="detail-title">${esc(question.short_name || '未命名题目')}<span class="qid">${esc(qid)}</span></h1>
+          <h1 class="detail-title">${esc(question.short_name || '未命名题目')}</h1>
           <div class="detail-badges">
-            ${badge(statusLabel, question.status === 'inactive' ? 'na' : 'neutral')}
+            ${question.status === 'inactive' ? badge('已停用', 'ochre') : ''}
             ${badge(QTYPES[current.qtype] || current.qtype || '题型待定', 'plain')}
-            ${badge(`版本 v${esc(versionNo)}`, 'info')}
+            ${badge(`第 ${versionNo} 版`, 'plain')}
             ${question.rec_level ? badge(`推荐 ${esc(question.rec_level)}`, 'violet') : ''}
-            ${badge(eligibility.usable ? '可选用' : '暂不可选用', eligibility.usable ? 'pass' : 'pending')}
+            ${question.status !== 'inactive' ? badge(eligibility.usable ? '可选用' : '暂不可选用', eligibility.usable ? 'pass' : 'pending') : ''}
             ${question.merged_into ? `<a href="#/question/${esc(question.merged_into)}" class="badge badge-ochre">已合并至 ${esc(question.merged_into)}</a>` : ''}
           </div>
           ${question.status === 'inactive' && question.status_reason ? `<div class="hint" style="margin-top:8px;">停用原因：${esc(question.status_reason)}</div>` : ''}
@@ -260,8 +257,8 @@ export default async function mount(root, ctx) {
         <div class="detail-actions">
 
           <button type="button" class="btn" data-act="new-version">修订题目</button>
-          <button type="button" class="btn" data-act="corrections">纠错与处理记录</button>
-<details class="compact-actions"><summary class="btn">管理操作</summary><div>            <a class="btn" href="#/ai?qid=${encodeURIComponent(question.id)}">AI 补全与复核</a>          ${question.status === 'inactive'
+          <button type="button" class="btn" data-act="corrections">纠错记录</button>
+<details class="compact-actions"><summary class="btn">更多</summary><div>            <a class="btn" href="#/ai?qid=${encodeURIComponent(question.id)}">AI 补全与复核</a>          ${question.status === 'inactive'
             ? '<button type="button" class="btn" data-act="activate">恢复启用</button>'
             : '<button type="button" class="btn btn-danger" data-act="deactivate">停用</button>'}
           <button type="button" class="btn btn-danger" data-act="merge">合并</button>
@@ -272,12 +269,6 @@ export default async function mount(root, ctx) {
       <div style="display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap;">
         <div class="content-col" style="flex:1 1 560px;min-width:0;">
           <section class="card q-headline">
-            <div class="badges">
-              ${badge(QTYPES[current.qtype] || '题型待定', 'plain')}
-              ${badge(`第 ${esc(versionNo)} 版`, 'info')}
-              ${current.review_state === 'draft' ? badge('草稿版本', 'pending') : ''}
-              ${eligibility.usable ? badge('可用于正式题单', 'pass') : ''}
-            </div>
             <div class="q-stem-full" data-rich>${esc(stem || '（题干为空）')}</div>
             ${options.length ? `<div class="opt-list">
               ${options.map((opt, index) => {
@@ -336,12 +327,9 @@ export default async function mount(root, ctx) {
           <section class="card review-panel">
             <div class="card-head"><h2>审校</h2></div>
             <div class="card-body">
-              <div class="eligibility ${eligibility.usable ? 'ok' : ''}">
-                <div class="eli-title"><span class="eli-dot"></span>${eligibility.usable ? '可选用' : '暂不可选用'}</div>
-                ${Array.isArray(eligibility.missing) && eligibility.missing.length
-                  ? `<ul class="eli-missing">${eligibility.missing.map((text) => `<li>${esc(text)}</li>`).join('')}</ul>`
-                  : `<div class="hint" style="margin-top:6px;">${eligibility.usable ? '题面、答案与解析的审校均已完成。' : '缺项暂未列出，请逐项核对。'}</div>`}
-              </div>
+              ${!eligibility.usable && eligibility.missing?.length
+                ? `<div class="eligibility"><ul class="eli-missing">${eligibility.missing.map(text => `<li>${esc(text)}</li>`).join('')}</ul></div>`
+                : ''}
               ${current.id
                 ? REVIEW_ITEMS.map(([item, label]) => renderReviewRow(item, label)).join('')
                 : '<div class="card-body hint">当前版本尚未建立，无法登记审校。</div>'}
@@ -374,7 +362,7 @@ export default async function mount(root, ctx) {
             ${versions.length ? `<div class="table-wrap"><table class="table">
               <thead><tr><th>版本</th><th>时间</th><th>题型</th><th>修订说明</th><th>解法</th></tr></thead>
               <tbody>${[...versions].sort((a, b) => Number(b.version_no) - Number(a.version_no)).map((ver) => `<tr>
-                <td class="mono">v${esc(ver.version_no)}${ver.id && ver.id === current.id ? ` ${badge('当前', 'pass')}` : ''}</td>
+                <td class="mono">v${esc(ver.version_no)}${ver.id && ver.id === current.id ? ` ${badge('当前', 'pass')}${current.review_state === 'draft' ? ' 草稿版本' : ''}` : ''}</td>
                 <td class="num">${esc(fmtDate(ver.created_at))}</td>
                 <td>${esc(QTYPES[ver.qtype] || ver.qtype || '未填写')}</td>
                 <td>${esc(ver.change_note || '未填写')}</td>
@@ -432,7 +420,7 @@ export default async function mount(root, ctx) {
               <td class="num">${esc(fmtDate(row.used_on))}</td>
               <td>${esc(USAGE_PURPOSES[row.purpose] || row.purpose || '—')}</td>
             </tr>`).join('')}</tbody>
-          </table></div>` : '<div class="card-body hint">还没有使用记录。登记讲义发给谁、何时使用后，可在这里查看。</div>'}
+          </table></div>` : '<div class="card-body hint">暂无使用记录。</div>'}
         </details>
       </div>
     `;

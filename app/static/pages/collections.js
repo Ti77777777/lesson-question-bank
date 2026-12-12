@@ -35,7 +35,7 @@ export default async function mount(root, ctx) {
         <button type="button" class="btn btn-primary" id="new-collection">新建题单</button>
       </div>
     </div>
-    <section class="card" id="recent-work" hidden><div class="card-head"><h2>继续上次工作</h2></div><div class="recent-list" id="recent-list"></div></section>
+    <section class="card" id="recent-work" hidden><div class="card-head"><h2>最近打开</h2></div><div class="recent-list" id="recent-list"></div></section>
     <div class="results-head" style="margin-top:0;">
       <span class="total" id="collection-total"></span>
     </div>
@@ -47,7 +47,7 @@ export default async function mount(root, ctx) {
 
   function render() {
     if (!items.length) {
-      listEl.innerHTML = emptyState('还没有题单', '新建一份题单，从检索结果加入题目，再用右侧「组题检查」核对时间与覆盖。');
+      listEl.innerHTML = emptyState('暂无题单');
       return;
     }
     listEl.innerHTML = items.map((row) => {
@@ -56,20 +56,20 @@ export default async function mount(root, ctx) {
       const releaseCount = row.release_count ?? row.releases_count
         ?? (Array.isArray(row.releases) ? row.releases.length : '—');
       const purpose = COLLECTION_PURPOSES[row.purpose] || row.purpose || '题单';
-      const duration = row.duration_min ?? row.duration ?? '—';
+      const duration = row.duration_min ?? row.duration;
       return `<article class="collection-row">
         <div>
           <a class="collection-name" href="#/collection/${esc(row.id)}">${esc(row.title || '未命名题单')}</a>
           <div class="collection-meta">
             ${badge(purpose, 'plain')}
-            <span>课时 <b class="mono">${esc(num(duration))}</b> 分钟</span>
+            ${duration ? `<span>课时 <b class="mono">${esc(num(duration))}</b> 分钟</span>` : ''}
             ${row.level ? `<span>${esc(row.level)}</span>` : ''}
             ${row.topic ? `<span>${esc(row.topic)}</span>` : ''}
             ${row.status && row.status !== 'draft' ? badge(row.status === 'ready' ? '已就绪' : '已归档', row.status === 'ready' ? 'pass' : 'na') : ''}
           </div>
         </div>
         <div class="collection-stat"><span class="k">题量</span><span class="v">${esc(num(count))}</span></div>
-        <div class="collection-stat"><span class="k">发布</span><span class="v">${esc(num(releaseCount))}</span></div>
+        <div class="collection-stat"><span class="k">导出</span><span class="v">${esc(num(releaseCount))}</span></div>
         <div class="updated muted" style="font-size:var(--font-14);">更新 ${esc(fmtDate(row.updated_at))}</div>
         <div style="text-align:right;"><a class="btn btn-sm" href="#/collection/${esc(row.id)}">编辑题单</a></div>
       </article>`;
@@ -114,7 +114,7 @@ export default async function mount(root, ctx) {
           <textarea rows="2" data-note placeholder="如 面向高一（3）班，需保留概念回顾"></textarea>
         </label></details>`,
       footer: `<button type="button" class="btn" data-close>取消</button>
-               <button type="button" class="btn btn-primary" data-create>建立题单</button>`,
+               <button type="button" class="btn btn-primary" data-create>创建题单</button>`,
     });
 
     const errEl = modal.body.querySelector('.modal-error');
