@@ -64,7 +64,10 @@ function decode(value) {
 function setActiveNav(key) {
   document.querySelector('.nav-more')?.classList.toggle('active', ['releases','usage','settings'].includes(key));
   document.querySelectorAll('#main-nav a').forEach((link) => {
-    link.classList.toggle('active', link.dataset.nav === key);
+    const active = link.dataset.nav === key;
+    link.classList.toggle('active', active);
+    if (active) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
   });
 }
 

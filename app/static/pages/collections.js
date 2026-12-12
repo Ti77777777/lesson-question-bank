@@ -71,7 +71,10 @@ export default async function mount(root, ctx) {
         <div class="collection-stat"><span class="k">题量</span><span class="v">${esc(num(count))}</span></div>
         <div class="collection-stat"><span class="k">导出</span><span class="v">${esc(num(releaseCount))}</span></div>
         <div class="updated muted" style="font-size:var(--font-14);">更新 ${esc(fmtDate(row.updated_at))}</div>
-        <div style="text-align:right;"><a class="btn btn-sm" href="#/collection/${esc(row.id)}">编辑题单</a></div>
+        <div class="collection-actions">
+          <a class="btn btn-sm" href="#/collection/${esc(row.id)}">编辑题单</a>
+          <a class="btn btn-sm btn-primary" href="#/layout/${encodeURIComponent(row.id)}">排版</a>
+        </div>
       </article>`;
     }).join('');
   }

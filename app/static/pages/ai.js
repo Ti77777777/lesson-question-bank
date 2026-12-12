@@ -20,30 +20,39 @@ export function jobDetailStamp({job, source_document, questions}) {
 }
 
 export default async function mount(root,ctx){
-  let selected=ctx.query.job||'', detail=null, selectedQ='', files=[], busy=false, disposed=false;
+  let selected=ctx.query.job||'', detail=null, selectedQ='', busy=false, disposed=false;
   root.classList.add('ai-page');
   ctx.onCleanup(()=>{disposed=true;root.classList.remove('ai-page');});
   root.innerHTML=`<div class="page-head ai-page-heading"><div><h1 class="page-title">导入</h1></div></div>
     <details class="card ai-settings" ${ctx.query.settings?'open':''}><summary>接口设置 <span id="ai-key-state"></span></summary><div data-provider-settings></div></details>
-    <section class="card ai-create"><details class="ai-new-task" id="ai-new-task" ${!selected||ctx.query.qid?'open':''}><summary>新建任务</summary><div class="ai-form-row ai-create-fields"><label class="ai-upload">选择试卷或图片<input id="ai-upload" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp"></label><label>适用学生<input id="ai-audience" value="高一学生"></label><label>预算上限（元）<input id="ai-budget" type="number" value="10" min="0.1" max="500" step="0.1"></label><label class="ai-auto"><input type="checkbox" id="ai-auto" checked>AI 复核通过后自动入库</label></div><div id="ai-files" class="muted"></div>
+    <section class="card ai-create"><details class="ai-new-task" id="ai-new-task" ${!selected||ctx.query.qid?'open':''}><summary>新建任务</summary><div class="ai-form-row ai-create-fields"><label class="ai-upload">
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V3M7 8l5-5 5 5M3 14v5q0 2 2 2h14q2 0 2-2v-5"/></svg>
+      <strong>选择试卷或图片</strong><span>PDF、PNG、JPG、WebP</span>
+      <input aria-describedby="ai-files" id="ai-upload" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp"></label><label>适用学生<input id="ai-audience" value="高一学生"></label><label>预算上限（元）<input id="ai-budget" type="number" value="10" min="0.1" max="500" step="0.1"></label><label class="ai-auto"><input type="checkbox" id="ai-auto" checked>AI 复核通过后自动入库</label></div><div id="ai-files" class="muted" role="status"></div>
     <details ${ctx.query.qid?'open':''}><summary>题目编号与页码</summary><div class="ai-form-row"><label>题目编号（逗号或换行分隔）<textarea id="ai-qids" placeholder="Q000001,Q000002">${esc(ctx.query.qid||'')}</textarea></label><label>仅处理这些PDF页（留空为全部）<input id="ai-pages" placeholder="例如 1,2,3"></label></div></details>
-    <div class="ai-create-footer"><div class="ai-form-row"><button class="btn btn-primary" id="ai-start">开始处理</button><span id="ai-start-state" role="status"></span><span class="hint">费用按用量估算，以服务商账单为准。</span></div>${contextHelp('上传说明','<p>支持 PDF 和图片，单份最多 50 页、50 MB。</p>')}</div></details></section>
+    <div class="ai-create-footer"><div class="ai-form-row"><button class="btn btn-primary" id="ai-start" disabled>开始处理</button><span id="ai-start-state" role="status"></span><span class="hint">费用按用量估算，以服务商账单为准。</span></div>${contextHelp('上传说明','<p>支持 PDF 和图片，单份最多 50 页、50 MB。</p>')}</div></details></section>
     <div class="ai-workspace"><aside class="card ai-job-list"><h2>处理记录</h2><div id="ai-jobs"></div></aside><section id="ai-detail"><div class="card muted">请选择处理记录</div></section></div>`;
   const $=s=>root.querySelector(s);
+  const upload = $('#ai-upload');
+  upload.onchange = () => {
+    $('#ai-files').textContent = Array.from(upload.files, file =>
+      `${file.name}（${Math.ceil(file.size / 1024)} KB）`).join('；');
+  };
   const draftScope=(await api('/api/meta')).draft_scope;
   if(disposed||!ctx.current())return;
-  const setBusy=(value,text='')=>{busy=value;$('#ai-start').disabled=value;$('#ai-start-state').textContent=text;};
+  const setBusy=(value,text='')=>{busy=value;upload.disabled=value;$('#ai-start').disabled=value;$('#ai-start-state').textContent=text;};
   async function refreshStatus(){if(disposed||!ctx.current())return;const s=await api('/api/ai/status');if(disposed||!ctx.current())return;$('#ai-key-state').textContent=s.configured?'（已配置）':'（请先配置接口）';}
   await mountProviderSettings($('[data-provider-settings]'), refreshStatus);
   if(disposed||!ctx.current())return;
-  $('#ai-upload').onchange=()=>{files=Array.from($('#ai-upload').files);$('#ai-files').textContent=files.map(f=>`${f.name}（${Math.ceil(f.size/1024)} KB）`).join('；');};
+  $('#ai-start').disabled=false;
   $('#ai-start').onclick=async()=>{if(busy)return;setBusy(true,'正在上传…');try{
+    const files = Array.from(upload.files);
     const ids=$('#ai-qids').value.split(/[\s,，;；]+/).filter(Boolean),fids=[];
     if(!files.length&&!ids.length)throw Error('请先选择文件或填写题目编号。');
     for(const f of files){if(f.size>50*1024*1024)throw Error(`${f.name}超过50MB。`);const r=await fetch('/api/ai/files',{method:'POST',headers:{'Content-Type':f.type||'application/octet-stream','X-Filename':encodeURIComponent(f.name)},body:f});const d=await r.json();if(!r.ok)throw Error(d.error?.message||'上传失败');fids.push(d.file.id);}
     const pages=$('#ai-pages').value.trim()?$('#ai-pages').value.split(/[,，\s]+/).filter(Boolean).map(Number):[];
     const d=await api('/api/ai/jobs',{method:'POST',body:{file_ids:fids,question_ids:ids,pages,audience:$('#ai-audience').value,budget_cny:Number($('#ai-budget').value),auto_accept:$('#ai-auto').checked}});
-    files=[];$('#ai-upload').value='';$('#ai-files').textContent='';
+    upload.value='';$('#ai-files').textContent='';
     selected=d.job_ids[0];selectedQ='';$('#ai-new-task').open=false;setBusy(false,'任务已加入后台队列');await refresh(true);
   }catch(e){setBusy(false,e.message);}};
 

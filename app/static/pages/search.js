@@ -53,19 +53,20 @@ export default async function mount(root, ctx) {
 
   root.innerHTML = `
     <div class="page-head search-heading">
-      <div><h1 class="page-title">题库检索</h1>
-        </div>
-      <div class="row-actions"><a class="btn" href="#/sources">管理试卷</a><button type="button" class="btn" id="search-add-collection">加入已有题单</button></div>
+      <h1 class="page-title">题库检索</h1>
+      <div class="search-tools">
+        <form class="search-query-bar" id="search-form" role="search">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+          <input aria-label="关键词" type="search" id="f-keyword" placeholder="搜索学校、试卷名称、题面或答案…" autocomplete="off" value="${esc(state.keyword)}">
+          <button type="submit" class="btn btn-primary" id="f-search">检索</button>
+        </form>
+        <div class="saved-searches" id="saved-searches"></div>
+      </div>
+      <div class="row-actions"><a class="btn" href="#/sources">管理试卷</a><button type="button" class="btn" id="search-add-collection" hidden disabled>加入已有题单</button></div>
     </div>
     <div class="search-layout">
     <aside class="search-tag-sidebar" id="search-tag-sidebar" aria-label="知识点与方法标签筛选"></aside>
     <div class="search-main">
-    <form class="search-query-bar" id="search-form" role="search">
-      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
-      <input aria-label="关键词" type="search" id="f-keyword" placeholder="搜索学校、试卷名称、题面或答案…" autocomplete="off" value="${esc(state.keyword)}">
-      <button type="submit" class="btn btn-primary" id="f-search">检索</button>
-    </form>
-    <div class="saved-searches" id="saved-searches"></div>
     <section class="card search-filters" aria-label="题目筛选">
       <div class="search-filter-top"><span>筛选条件</span>${contextHelp('筛选说明','<p>更改条件后自动检索。每类可单独切换多选；同类条件取任一，不同类别同时满足。</p><p>难度为1至5级，未标注题目不计入指定区间。已用情况只统计实际使用记录。</p>')}</div>
       <div class="search-filter-row"><span class="search-filter-label">适用年级</span><div class="search-options" id="f-grades"></div>${modeControl('grade')}</div>
@@ -124,9 +125,6 @@ export default async function mount(root, ctx) {
     </div></div>`;
 
   // Move existing controls without recreating fields or their state.
-  const tools = document.createElement('div'); tools.className = 'search-tools';
-  tools.append($('#search-form', root), $('#saved-searches', root));
-  $('.search-layout', root).before(tools);
   const basic = document.createElement('details'); basic.className = 'search-basic';
   basic.innerHTML = '<summary>基础筛选<span data-basic-summary></span></summary>';
   const filter = $('.search-filters', root);
@@ -414,34 +412,29 @@ export default async function mount(root, ctx) {
       return `<article class="q-card" data-open="${esc(item.id)}">
         <div class="q-card-main">
           <div class="q-meta-top">
-            <a class="qid" href="#/question/${esc(item.id)}" data-preview="${esc(item.id)}">${esc(item.id)}</a>
+            <a class="name" href="#/question/${esc(item.id)}" data-preview="${esc(item.id)}">${esc(title)}</a>
             ${badge(QTYPES[item.qtype] || item.qtype || '未分题型', 'plain')}
             ${badge(reviewLabel(item.review_state), reviewTone(item.review_state))}
             ${item.status === 'inactive' ? badge('停用', 'na') : ''}
             ${item.correction_pending ? `<button class="badge badge-pending" type="button" data-correct="${esc(item.id)}">待纠错 ${esc(item.correction_pending)}</button>` : ''}
-            <span class="name">${esc(title)}</span>
+            <a class="qid" href="#/question/${esc(item.id)}">${esc(item.id)}</a>
           </div>
           <div class="q-stem" data-rich>${esc(stem || '（题面预览为空）')}</div>
           ${item.source_label && item.source_label !== item.short_name ? `<div class="source-caption">来源：${esc(item.source_label)}</div>` : ''}
+        </div>
+        <div class="q-side">
           <div class="q-tags">
             ${shownTags.map((tag) => badge(tag.name, 'neutral')).join('')}
             ${tags.length > shownTags.length ? badge(`+${tags.length - shownTags.length}`, 'plain') : ''}
             ${shownMethods.map((tag) => badge(`方法：${tag.name}`, 'violet')).join('')}
             ${methods.length > shownMethods.length ? badge(`+${methods.length - shownMethods.length} 法`, 'plain') : ''}
           </div>
-        </div>
-        <div class="q-side">
-          <div class="diff-line">
-
-            ${dif.think != null ? diffCell('思维', dif.think) : ''}
-
-          </div>
+          ${dif.think != null ? `<div class="diff-line">${diffCell('思维', dif.think)}</div>` : ''}
           <div class="used" data-used="${esc(item.id)}" ${state.audience ? '' : 'hidden'}></div>
-
+          <button type="button" class="btn btn-sm btn-quiet" data-correct="${esc(item.id)}" aria-label="纠错 ${esc(item.id)}">纠错${item.correction_count ? `（${item.correction_count}）` : ''}</button>
           <button type="button" class="btn btn-sm ${inBasketNow ? 'is-selected' : ''}" data-add="${esc(item.id)}">
             ${inBasketNow ? '移出选题篮' : '加入选题篮'}
           </button>
-          <details class="compact-actions"><summary class="btn btn-sm">更多</summary><div><button type="button" class="btn" data-correct="${esc(item.id)}" aria-label="纠错 ${esc(item.id)}">纠错${item.correction_count ? `（${item.correction_count}）` : ''}</button></div></details>
         </div>
       </article>`;
     }).join('');
@@ -478,8 +471,12 @@ export default async function mount(root, ctx) {
 
   resultsEl.addEventListener('click', (event) => {
     if (appliedRevision !== revision) { event.preventDefault(); return; }
-    const preview=event.target.closest('[data-preview]');
-    if(preview&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){event.preventDefault();showPreview(preview.dataset.preview);return;}
+    const preview = event.target.closest('[data-preview], a.qid');
+    if (preview && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      showPreview(preview.closest('[data-open]').dataset.open);
+      return;
+    }
     const correctionBtn = event.target.closest('[data-correct]');
     if (correctionBtn) {
       event.preventDefault();

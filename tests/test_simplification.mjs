@@ -1,4 +1,5 @@
 import test from 'node:test';
+import mountImport from '../app/static/pages/ai.js';
 import {renderTimeSummary} from '../app/static/pages/collection.js';
 import assert from 'node:assert/strict';
 import {bindPanels, bindMenus, importTabs} from '../app/static/lib/navigation.js';
@@ -56,4 +57,27 @@ test('partial time estimates preserve explicit zero and show the number of timed
   const full = renderTimeSummary({...check, timed_solve: 2, time_solve: 1});
   assert.match(full, /超过课时/);
   assert.doesNotMatch(full, /已填用时/);
+});
+
+test('file selection works immediately while the import page is still loading', async t => {
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  t.mock.method(globalThis, 'fetch', () => pending);
+  const input = { files: [{name: '试题.pdf', size: 1025}, {name: '图.png', size: 700}] };
+  const names = { textContent: '' };
+  const fields = { '#ai-upload': input, '#ai-files': names };
+  const root = {classList: {add() {}, remove() {}}, querySelector: key => fields[key]};
+  let dispose;
+  const mounting = mountImport(root, {query: {}, current: () => true, onCleanup: fn => { dispose = fn; }});
+  try {
+    input.onchange();
+    assert.equal(names.textContent, '试题.pdf（2 KB）；图.png（1 KB）');
+    input.files = [];
+    input.onchange();
+    assert.equal(names.textContent, '');
+  } finally {
+    dispose();
+    finish({ ok: true, text: async () => '{}' });
+    await mounting;
+  }
 });

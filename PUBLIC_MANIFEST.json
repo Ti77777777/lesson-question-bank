@@ -168,16 +168,16 @@
       "sha256": "abf3135864f73239f71be20b64e8d02ef958d9f57da26488055f770f94c330ba"
     },
     "app/static/app.js": {
-      "bytes": 10664,
-      "sha256": "fe7c70a279d3b8392ebbd30c2815d1774f28540ff0ae48d22d1904e41ada3f09"
+      "bytes": 10800,
+      "sha256": "6cdf7a5ce674e859f2cbe3fcdfbbb6baba3c1915b3c91f294804f22024702c63"
     },
     "app/static/experience.css": {
       "bytes": 18142,
       "sha256": "b391de1a3930b12e606e7229d0e3735390bc8ccdd2318a32d93ec2f426f3e61d"
     },
     "app/static/index.html": {
-      "bytes": 1603,
-      "sha256": "892b5339dc79332f18bc341db7aff79ba7d88905bdd57f4ff2046fc8328facf1"
+      "bytes": 2780,
+      "sha256": "6fec4fdbbc0a7e4ee84fc065145b1484f7bf07da9c5498b16cfb398a200920cd"
     },
     "app/static/layout.css": {
       "bytes": 9039,
@@ -324,16 +324,16 @@
       "sha256": "5c74aaaaea50e8ca246cbb41acd924e25b5e7bfb85f5759970a2f26e50ceb925"
     },
     "app/static/pages/ai.js": {
-      "bytes": 19656,
-      "sha256": "3b7eb757cc75b1956f6f5e164d8fdf45aff10351b0480326a3c4557e9d98f63f"
+      "bytes": 20127,
+      "sha256": "5aabda594be98d5426bb538447d45eaaaa14bb83d3a28dd40971a3cb6b941503"
     },
     "app/static/pages/collection.js": {
       "bytes": 42721,
       "sha256": "1213b6b4a4d48e6df21005c8569129f9b0af73be01c309ed22bf624d24984908"
     },
     "app/static/pages/collections.js": {
-      "bytes": 6924,
-      "sha256": "3164f4cfe4456cace921ac1b74e1502a0557b00dea70e1d99f26737e91bca8a5"
+      "bytes": 7049,
+      "sha256": "36ae910a58941e5d2fa0cd7b477b1a153b8d62962fca865741c90b5cdc750b1e"
     },
     "app/static/pages/inbox.js": {
       "bytes": 11606,
@@ -356,8 +356,8 @@
       "sha256": "fb0ffc1a61d9c3314bf63edb4f276c39d25a7df6c1a67ad9c7df81f116b476c6"
     },
     "app/static/pages/search.js": {
-      "bytes": 40920,
-      "sha256": "8c8342549c4e8ef4735140ac5cd51d62b60688c5cc4b436404e5c6943b4d7108"
+      "bytes": 40780,
+      "sha256": "8682e80eb31408873b40d71711ad5fd2a3a35f092e816bd62af363cded17c0bc"
     },
     "app/static/pages/settings.js": {
       "bytes": 4208,
@@ -372,8 +372,8 @@
       "sha256": "49b4b6d81b3bb06668252e8bac82feba8e61a95b56d5f8b2df53c8476d2e23df"
     },
     "app/static/polish.css": {
-      "bytes": 58663,
-      "sha256": "1d83a4b7e6b2f5f759f8b575375577dc05f510a5e8e710c9c403b78efca82232"
+      "bytes": 65723,
+      "sha256": "3556fd9b7b679807961fea04358dc47a82fe6546c8a4927d610344ddbe29e167"
     },
     "app/static/style.css": {
       "bytes": 91251,
@@ -384,8 +384,8 @@
       "sha256": "9179ed13e2f25a0020b6847add7ac2ce46032e0888948e6523d54defe3508d9b"
     },
     "CHANGELOG.md": {
-      "bytes": 68404,
-      "sha256": "20e65cf9d68f1d629bd31ccd300c55639557dcaceb9e9360636a45e084f178e9"
+      "bytes": 69785,
+      "sha256": "eedf07245d5b05a9733da7d6bb8df8d3c98517e4339437f3afba0f3212985b47"
     },
     "data/schema.sql": {
       "bytes": 23385,
@@ -484,8 +484,8 @@
       "sha256": "f93562d15789aac04d4eba723f01af5aa8fa4b3cba3fddefa90b78c84e1b0e72"
     },
     "docs/检索工作台使用说明.md": {
-      "bytes": 6477,
-      "sha256": "8b3e15b032bf76e8167491d40daa20971a2f338c825a08f07e9e54e65745c874"
+      "bytes": 6484,
+      "sha256": "9f6cb9ce32f3e33da6e2bb76f40ee24fef6665713c56685ad8c1aff208c197bc"
     },
     "docs/模板接口.md": {
       "bytes": 31561,
@@ -545,7 +545,7 @@
     },
     "package.json": {
       "bytes": 195,
-      "sha256": "a5d1690ebca7ee74adfb6a4ae1cdd193211743f4d71e3f103cf25bf6e9cb978a"
+      "sha256": "93d6f27ebd9ef94ae75004f915cad62ef1dd23c3a6013db17ff9dd97c8833e56"
     },
     "README.md": {
       "bytes": 5650,
@@ -720,8 +720,8 @@
       "sha256": "d42d88559d1826d2675bea73ca156ca392632038b1bd4205e79104e0426ce0c6"
     },
     "tests/test_simplification.mjs": {
-      "bytes": 3325,
-      "sha256": "ba5a3f89472b980d9c888e428aeae0137782e6b9239bb4a6414f65201ef56384"
+      "bytes": 4310,
+      "sha256": "ff7c229526828dccaa384c02a4a5f35ddcd01df955189c6cc980ded935d5279a"
     },
     "tests/test_swap_question.mjs": {
       "bytes": 2941,
