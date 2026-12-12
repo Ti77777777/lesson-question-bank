@@ -457,7 +457,7 @@ input[type=checkbox],input[type=radio] { accent-color:var(--indigo); }
   #usage-list .empty { border:0; box-shadow:none; background:transparent; }
 }
 @media screen {
-  .search-workbench .q-stem { display:block; -webkit-line-clamp:unset; overflow:visible; }
+  .search-workbench .q-stem { display:block; -webkit-line-clamp:unset; }
   .search-workbench .q-stem .katex-display { display:block; margin:12px 0; overflow-x:auto; overflow-y:hidden; padding:4px 0; }
 }
 @media screen {
@@ -470,7 +470,7 @@ input[type=checkbox],input[type=radio] { accent-color:var(--indigo); }
 
 /* Basket previews retain complete TeX expressions. */
 @media screen {
-  .basket-row .stem { display:block; -webkit-line-clamp:unset; overflow:visible; overflow-wrap:anywhere; font-size:var(--font-16); line-height:1.9; }
+  .basket-row .stem { display:block; -webkit-line-clamp:unset; overflow-wrap:anywhere; font-size:var(--font-16); line-height:1.9; }
   .basket-row .stem .katex-display { overflow-x:auto; overflow-y:hidden; padding:4px 0; }
   .basket-row .rm { flex:none; min-height:44px; }
 }
@@ -1154,6 +1154,15 @@ input[type=checkbox],input[type=radio] { accent-color:var(--indigo); }
     .workspace-toolbar input[type=search] { min-width: 0; flex-basis: 100%; }
     .workspace-toolbar > div:first-child { flex-basis: 100%; }
   }
+  .review-col { flex: 0 1 312px; min-width: 0; }
+  @media (max-width: 1180px) {
+    .review-col { flex-basis: 100%; }
+    .review-panel .card-body { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .review-panel .review-row { border-right: 0; }
+  }
+  @media (max-width: 660px) {
+    .review-panel .card-body { grid-template-columns: minmax(0, 1fr); }
+  }
   .review-col .card {
     background: var(--paper-2);
     box-shadow: none;
@@ -1339,7 +1348,65 @@ input[type=checkbox],input[type=radio] { accent-color:var(--indigo); }
     font: inherit;
   }
   .content-col .q-stem-full { font-size: var(--font-18); }
-  .item-row .item-stem { font-size: var(--font-17); }
+  .item-row .item-stem { font-size: var(--font-17); color: var(--ink-soft); }
+  .item-main, .section-head h3, .basket-row .name, .addq-row .t { overflow-wrap: anywhere; }
+  .sections, .content-col, .subq-list, .addq-results { grid-template-columns: minmax(0, 1fr); }
+  .content-col .teach-grid { grid-template-columns: 76px minmax(0, 1fr); }
+  .content-col :is(.opt, .block-text, .steps, .subq, .subq-answer) { font-size: var(--font-18); }
+  /* Base the column count on the actual space beside the review panel. */
+  .content-col .opt-list {
+    grid-template-columns: repeat(auto-fit, minmax(clamp(50% - 4px, 320px, 100%), 1fr));
+  }
+
+  /* Keep long unbreakable formulas inside their reading area. Leave room for
+     the ink above and below an inline fraction without resizing KaTeX. */
+  .search-workbench .q-stem, .item-row .item-stem, .basket-row .stem,
+  .content-col :is(.q-stem-full, .opt > [data-rich], .block-text, .steps, .subq > div, .teach-grid dd),
+  .addq-row [data-rich], .item-settings-preview, .swap-question-text > div {
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    padding-block: .25em;
+  }
+  .search-workbench .q-stem { margin-block: -.25em; }
+  .content-col .opt { align-items: baseline; }
+  .content-col .opt > [data-rich] { margin-block: -.25em; }
+  .item-settings-preview, .addq-row [data-rich] { font-size: var(--font-17); }
+  .modal-body:has(> .item-settings-preview, > .addq-results) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: max-content;
+  }
+  .workspace-bulk .workspace-toolbar {
+    margin-bottom: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+    align-items: end;
+  }
+  .workspace-bulk .workspace-toolbar .field { min-width: 0; }
+  .workspace-bulk [data-bulk] { min-width: 0; width: 100%; }
+  @media (max-width: 860px) {
+    .detail-top > :first-child { flex: none; width: 100%; }
+    .detail-top { gap: 12px; }
+    .detail-top .detail-actions { width: 100%; }
+    .detail-top .detail-actions > .compact-actions { margin-left: auto; }
+  }
+  @media (max-width: 680px) {
+    .item-row {
+      --number-width: 28px;
+      --item-gap: 10px;
+      grid-template-columns: var(--number-width) minmax(0, 1fr);
+      gap: var(--item-gap);
+      padding: 14px 12px;
+    }
+    .item-row .item-actions { grid-column: 1 / -1; justify-content: flex-end; }
+    .item-main .source-caption { line-height: 1.55; }
+    .item-main .item-stem { margin-left: calc(-1 * (var(--number-width) + var(--item-gap))); max-width: none; }
+    .item-actions .order-btn { width: 42px; }
+    .item-actions .btn, .item-actions .order-btn { min-height: 44px; }
+    .addq-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+    .addq-row .t { grid-column: 1 / -1; }
+    .addq-row .badge { justify-self: start; }
+  }
   .collection-actions { display: flex; gap: 8px; justify-content: end; flex-wrap: wrap; }
   .collection-row .collection-name { font-size: var(--font-18); }
   .search-workbench .tag-side-categories button[aria-pressed=true] small { color: inherit; }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import mountImport from '../app/static/pages/ai.js';
-import {renderTimeSummary} from '../app/static/pages/collection.js';
+import {questionPreview, renderTimeSummary} from '../app/static/pages/collection.js';
 import assert from 'node:assert/strict';
 import {bindPanels, bindMenus, importTabs} from '../app/static/lib/navigation.js';
 import {revealField} from '../app/static/lib/field-folds.js';
@@ -80,4 +80,12 @@ test('file selection works immediately while the import page is still loading', 
     finish({ ok: true, text: async () => '{}' });
     await mounting;
   }
+});
+
+test('collection dialogs keep the complete math token returned by the preview API', () => {
+  const fraction = String.raw`$\frac{${'x+'.repeat(45)}1}{\sqrt{x^2+1}}$`;
+  const row = {id:'Q000001', stem_preview:`计算 ${fraction} 的值…`};
+  assert.equal(questionPreview(row), row.stem_preview);
+  assert.equal(questionPreview({...row, short_name:'函数求值'}), '函数求值');
+  assert.equal(questionPreview({id:row.id}), row.id);
 });

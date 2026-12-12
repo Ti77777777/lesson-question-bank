@@ -323,7 +323,7 @@ export default async function mount(root, ctx) {
           </section>
         </div>
 
-        <div class="review-col" style="flex:0 1 312px;min-width:280px;">
+        <div class="review-col">
           <section class="card review-panel">
             <div class="card-head"><h2>审校</h2></div>
             <div class="card-body">

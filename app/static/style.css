@@ -1368,10 +1368,6 @@ body .katex { font-size: 1.21em; }
   margin-top: 5px;
   font-size:var(--font-15);
   color: var(--muted);
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
 }
 .item-warn {
   margin-top: 5px;

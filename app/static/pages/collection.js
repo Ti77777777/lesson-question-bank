@@ -19,6 +19,12 @@ import {openSwapQuestion} from '../lib/swap-question.js';
 import {updateEntry,updateMarkup} from '../lib/version-updates.js';
 import {usageOperations} from '../lib/usage-state.js';
 
+// The API already shortens previews at formula boundaries. Slicing again can
+// leave an unmatched delimiter or a partial command in the dialog.
+export function questionPreview(question) {
+  return question?.short_name || question?.stem_preview || question?.id || '未命名题目';
+}
+
 export function renderTimeSummary(check, itemCount, duration) {
   const count = check?.count ?? itemCount;
   const solve = Number(check?.time_solve ?? 0);
@@ -89,7 +95,7 @@ export default async function mount(root, ctx) {
 
   function itemLabel(item) {
     const q = item.question || {};
-    return `${q.id || item.question_id || ''} ${q.short_name || truncate(q.stem_preview, 24)}`.trim();
+    return `${q.id || item.question_id || ''} ${q.short_name || ''}`.trim();
   }
 
   async function load({ silent = false } = {}) {
@@ -130,7 +136,7 @@ export default async function mount(root, ctx) {
     return `<li class="item-row" data-item="${esc(item.id)}">
       <div class="item-index">${String(itemNumbers.get(item.id) ?? index + 1).padStart(2, '0')}</div>
       <div class="item-main">
-        <a class="item-title" href="#/question/${esc(q.id || item.question_id || '')}">${esc(q.short_name || truncate(q.stem_preview, 40) || '未命名题目')}</a>
+        <a class="item-title" href="#/question/${esc(q.id || item.question_id || '')}">${esc(q.short_name || q.id || item.question_id || '未命名题目')}</a>
         ${q.source_label && q.source_label !== q.short_name ? `<div class="source-caption">来源：${esc(q.source_label)}</div>` : ''}
         <div class="item-badges">
           ${badge(QTYPES[q.qtype] || q.qtype || '题型未知', 'plain')}
@@ -478,7 +484,7 @@ export default async function mount(root, ctx) {
     const modal = openModal({
       title: `题目设置： ${item.question?.id || item.question_id || ''}`,
       body: `<div class="modal-error" hidden></div>
-        <p class="hint">${esc(item.question?.short_name || truncate(item.question?.stem_preview, 60) || '')}</p>
+        <div class="item-settings-preview" data-rich>${esc(questionPreview(item.question))}</div>
         <div class="inline-fields two">
           <label class="field"><span>本次教学角色</span>
             <select data-role>${Object.entries(ROLES).map(([value, label]) => `<option value="${value}" ${value === item.role ? 'selected' : ''}>${label}</option>`).join('')}</select>
@@ -507,6 +513,7 @@ export default async function mount(root, ctx) {
                <button type="button" class="btn btn-primary" data-save>保存设置</button>`,
     });
 
+    upgradeMath(modal.body);
     const errEl = modal.body.querySelector('.modal-error');
     modal.foot.querySelector('[data-save]').addEventListener('click', async (event) => {
       await runSubmit(event.currentTarget, errEl, async () => {
@@ -657,12 +664,13 @@ export default async function mount(root, ctx) {
         resultsEl.innerHTML = list.map((row) => `<div class="addq-row">
           <div class="t">
             <span class="id">${esc(row.id)}</span>
-            ${esc(truncate(row.short_name || row.stem_preview || '', 70))}
+            <div data-rich>${esc(questionPreview(row))}</div>
             ${row.source_label && row.source_label !== row.short_name ? `<div class="source-caption">来源：${esc(row.source_label)}</div>` : ''}
           </div>
           ${badge(QTYPES[row.qtype] || row.qtype, 'plain')}
           <button type="button" class="btn btn-sm" data-add-q="${esc(row.id)}">加入</button>
         </div>`).join('');
+        upgradeMath(resultsEl);
       } catch (err) {
         if (current !== token) return;
         resultsEl.innerHTML = `<div class="modal-error">${esc(err.message)}</div>`;
