@@ -172,8 +172,8 @@
       "sha256": "fe7c70a279d3b8392ebbd30c2815d1774f28540ff0ae48d22d1904e41ada3f09"
     },
     "app/static/experience.css": {
-      "bytes": 15276,
-      "sha256": "1fa7e5552a186087315b40ae6dc47eb9b43ef6a4c5cec668b7e053f78cf8e621"
+      "bytes": 18142,
+      "sha256": "b391de1a3930b12e606e7229d0e3735390bc8ccdd2318a32d93ec2f426f3e61d"
     },
     "app/static/index.html": {
       "bytes": 1603,
@@ -272,8 +272,8 @@
       "sha256": "517c3aa09a4ed4e37dc16a7c6840e83a08a5093ba5a7f7158b7dd5d7cf74be62"
     },
     "app/static/lib/question-drawer.js": {
-      "bytes": 4472,
-      "sha256": "5e5dbcb4c8a03033dc8059ffd240ec7d7f8fe9f0c62d5d97e9d6af1c0b0a4598"
+      "bytes": 6666,
+      "sha256": "5de00850647e6c473de5853cf012f93d85554d5e8cf1d0f338c1f3a9c5eaa08e"
     },
     "app/static/lib/recent-work.js": {
       "bytes": 2596,
@@ -384,8 +384,8 @@
       "sha256": "9179ed13e2f25a0020b6847add7ac2ce46032e0888948e6523d54defe3508d9b"
     },
     "CHANGELOG.md": {
-      "bytes": 67417,
-      "sha256": "47c4e68c6da4a650bc768061fb6bf7e83516cb24024043ceae952a0fab9d4128"
+      "bytes": 68404,
+      "sha256": "20e65cf9d68f1d629bd31ccd300c55639557dcaceb9e9360636a45e084f178e9"
     },
     "data/schema.sql": {
       "bytes": 23385,
@@ -484,8 +484,8 @@
       "sha256": "f93562d15789aac04d4eba723f01af5aa8fa4b3cba3fddefa90b78c84e1b0e72"
     },
     "docs/检索工作台使用说明.md": {
-      "bytes": 6165,
-      "sha256": "46d04887b14a37ffd618212a250e2c8d166ede0b57a92a15e4f9060aa650d7cf"
+      "bytes": 6477,
+      "sha256": "8b3e15b032bf76e8167491d40daa20971a2f338c825a08f07e9e54e65745c874"
     },
     "docs/模板接口.md": {
       "bytes": 31561,
@@ -545,7 +545,7 @@
     },
     "package.json": {
       "bytes": 195,
-      "sha256": "932890b1c89b703cd04872cc66c369d605a101a2cc3bb65f09a34e97f4952234"
+      "sha256": "a5d1690ebca7ee74adfb6a4ae1cdd193211743f4d71e3f103cf25bf6e9cb978a"
     },
     "README.md": {
       "bytes": 5650,
@@ -612,8 +612,8 @@
       "sha256": "3ca8d8f372fa48328e36e87322d7c8218ffda91a680023efe50ca72e43c0d65b"
     },
     "tests/test_experience.mjs": {
-      "bytes": 4016,
-      "sha256": "d9ca5ced46abb565f202ae65488a6e052df9f2ac699fc75568b7d3f9192c904d"
+      "bytes": 4940,
+      "sha256": "5b15a010adcbf43b24388fc46ea97e0089c87cee735e4c32801a676904d6df40"
     },
     "tests/test_features.py": {
       "bytes": 31597,

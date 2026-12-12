@@ -46,3 +46,25 @@ test('drawer presents full options, subquestion answers and sources with escaped
   const html=drawerContent({current_version:{qtype:'single',stem:'题目',answer:'A',options:[{key:'A',text:'<img onerror=bad>'}],subquestions:[{key:'1',text:'小问',answer:'2'}],solutions:[],tags:[]},occurrences:[{source_name:'演示卷',qno:'3',pdf_page:2}],eligibility:{usable:false}});
   assert.match(html,/&lt;img/);assert.match(html,/演示卷/);assert.match(html,/第3题/);assert.match(html,/查看答案与解析/);assert.doesNotMatch(html,/<img onerror/);
 });
+
+test('short previews omit empty metadata and keep the answer closed', () => {
+  const html = drawerContent({current_version: {qtype: 'blank', stem: '填空题'}});
+  assert.doesNotMatch(html, /drawer-info|<details[^>]* open/);
+  assert.match(html, /暂无答案与解析/);
+});
+
+test('preview separates solution parts, escapes metadata and only shows shared analysis once', () => {
+  const html = drawerContent({
+    question: {id: 'Q000012'},
+    current_version: {
+      qtype: 'solve', stem: '求极值', tags: [{name:'<标签>'}],
+      solutions: [{approach:'求导', steps:'判断符号', conditions:'定义域内'}],
+      analysis:'判断符号',
+    },
+  });
+  assert.equal(html.match(/判断符号/g).length, 1);
+  assert.match(html, /求导<\/div><div class="drawer-text">判断符号/);
+  assert.match(html, /条件：定义域内/);
+  assert.match(html, /&lt;标签&gt;/);
+  assert.match(html, /Q000012/);
+});

@@ -58,18 +58,90 @@
 .editor-row { padding:16px; border:1px solid var(--line,#e2dfd7); border-radius:10px; margin-bottom:12px; }
 .editor-entry { padding:18px; margin:22px 0; background:#f5f8f8; border:1px solid #dae5e5; border-radius:10px; }
 .editor-entry h3 { margin-top:0; }
-.drawer-mask { justify-content:flex-end; padding:0; }
-.modal.modal-question-drawer { width:min(700px,96vw); max-width:700px; max-height:100dvh; height:100dvh; border-radius:16px 0 0 16px; margin:0; display:flex; flex-direction:column; }
-.modal-question-drawer .modal-head { padding:22px 26px; }
-.modal-question-drawer .modal-body { padding:24px 28px; flex:1; overflow:auto; line-height:1.9; overflow-wrap:anywhere; }
-.modal-question-drawer .modal-foot { padding:18px 24px; flex-wrap:wrap; gap:9px; }
-.modal-question-drawer section { margin-bottom:26px; }
-.modal-question-drawer section h3 { margin:0 0 12px; }
-.drawer-meta { display:flex; flex-wrap:wrap; gap:12px; margin-bottom:24px; color:var(--muted,#687d80); }
-.drawer-answer { padding:18px; border:1px solid var(--line,#e2dfd7); border-radius:10px; margin:20px 0; background:#faf9f5; }
-.drawer-answer summary { cursor:pointer; font-weight:600; }
-.drawer-answer[open] summary { margin-bottom:18px; }
-@media(max-width:760px) { .visual-editor{grid-template-columns:1fr;} .editor-preview{position:static;max-height:45vh;} .modal.modal-question-drawer{width:100vw;border-radius:0;} .modal-question-drawer .modal-body{padding:20px;} }
+/* 题库检索预览：顶边和翻题按钮的位置不随题目长度变化。 */
+@media screen {
+  .modal-mask.drawer-mask {
+    --preview-top: clamp(16px, 11dvh, 156px);
+    justify-content: center;
+    padding: var(--preview-top) 20px 16px;
+  }
+  .modal.modal-question-drawer {
+    width: 100%;
+    max-width: clamp(840px, 65vw, 1060px);
+    max-height: calc(100dvh - var(--preview-top) - 24px);
+    overflow: hidden;
+    --preview-pad: clamp(24px, 2.4vw, 42px);
+  }
+  .modal-question-drawer .modal-head {
+    padding: 18px var(--preview-pad);
+    gap: 20px;
+  }
+  .modal-question-drawer .modal-head h2 {
+    flex: 1;
+    min-width: 0;
+    font-size: clamp(22px, 1.4vw, 26px);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .drawer-nav { display: flex; align-items: center; gap: 12px; }
+  .drawer-nav [data-position] {
+    text-align: center;
+    min-width: 7ch;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+    font-size: var(--font-17);
+  }
+  .modal-question-drawer .btn { font-size: var(--font-17); min-height: 40px; }
+  .modal-question-drawer .modal-body {
+    display: block;
+    min-height: 0;
+    padding: 20px var(--preview-pad) 24px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+    font-size: clamp(20px, 1.28vw, 23px);
+    line-height: 1.8;
+  }
+  .drawer-meta, .drawer-info { font-size: clamp(16px, 1vw, 18px); color: var(--muted); line-height: 1.65; }
+  .drawer-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 18px; margin-bottom: 12px; }
+  .drawer-pass { color: var(--green); }
+  .drawer-pending { color: #865914; }
+  .drawer-part { display: flex; gap: 8px; margin-top: 6px; }
+  .drawer-part > :first-child { flex: none; max-width: 35%; }
+  .drawer-part > b { min-width: 1.5em; }
+  .drawer-text { min-width: 0; max-width: 100%; overflow-x: auto; }
+  .drawer-text .katex-display { margin: .6em 0; overflow-x: auto; overflow-y: hidden; }
+  .drawer-answer { margin-top: 22px; background: var(--paper); border: 1px solid var(--line); border-radius: 9px; }
+  .drawer-answer summary { cursor: pointer; color: var(--indigo-hover); font-size: .92em; font-weight: 600; padding: 11px 18px; }
+  .drawer-answer[open] { padding: 0 18px 16px; }
+  .drawer-answer[open] summary { margin: 0 -18px 12px; border-bottom: 1px solid var(--line); }
+  .drawer-answer h3 { margin: 14px 0 6px; font-size: 1em; }
+  .drawer-info { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 18px 0 0; }
+  .modal-question-drawer .modal-body[aria-busy] { cursor: progress; }
+  .modal-question-drawer .drawer-waiting > * { visibility: hidden; }
+  .drawer-info dd { margin: 0; color: var(--ink-soft); min-width: 0; }
+  .modal-question-drawer .modal-foot { padding: 14px var(--preview-pad); gap: 12px; flex-wrap: wrap; background: var(--card); }
+  .modal-question-drawer [data-full] { margin-right: auto; }
+  @media (max-width: 700px) {
+    .modal-mask.drawer-mask { --preview-top: 12px; padding: 12px 8px; }
+    .modal.modal-question-drawer { --preview-pad: 16px; }
+    .modal-question-drawer .modal-head { flex-wrap: wrap; padding-block: 10px; gap: 10px; }
+    .modal-question-drawer .modal-head h2 { font-size: var(--font-20); }
+    .drawer-nav { order: 1; width: 100%; justify-content: space-between; gap: 6px; }
+    .modal-question-drawer .modal-body { padding-block: 12px 16px; font-size: var(--font-19); }
+    .drawer-meta { gap: 4px 12px; }
+    .modal-question-drawer .modal-foot { padding: 10px; gap: 6px; }
+    .modal-question-drawer .btn { padding-inline: 9px; font-size: var(--font-16); }
+    .drawer-info { gap: 6px 10px; }
+  }
+  @media (max-height: 520px) {
+    .modal-mask.drawer-mask { --preview-top: 4px; padding-block: 4px; }
+    .modal.modal-question-drawer { max-height: calc(100dvh - 8px); }
+    .modal-question-drawer .modal-head, .modal-question-drawer .modal-foot { padding-block: 6px; }
+  }
+}
+@media(max-width:760px) { .visual-editor{grid-template-columns:1fr;} .editor-preview{position:static;max-height:45vh;} }
 /* Long database names must not widen the page on phones. */
 .app-foot > span { min-width: 0; overflow-wrap: anywhere; }
 .identity-candidates { display: grid; gap: 12px; max-height: 380px; overflow: auto; }
